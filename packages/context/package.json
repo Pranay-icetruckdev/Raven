@@ -1,0 +1,11 @@
+{
+  "name": "@raven/context",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prompt assembler, rolling summariser, history retriever, pinned memory (Owner: A5)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "echo \"@raven/context: pending A5 implementation\"",
+    "test": "echo \"@raven/context: pending A5 implementation\""
+  }
+}

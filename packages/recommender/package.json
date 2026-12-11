@@ -1,0 +1,11 @@
+{
+  "name": "@raven/recommender",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure TypeScript device-aware model recommender (Owner: A3)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "echo \"@raven/recommender: pending A3 implementation\"",
+    "test": "echo \"@raven/recommender: pending A3 implementation\""
+  }
+}

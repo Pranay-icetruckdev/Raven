@@ -1,0 +1,11 @@
+{
+  "name": "@raven/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote Streamable HTTP MCP client, OAuth, ToolRouter, Executor (Owner: A8)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "echo \"@raven/mcp: pending A8 implementation\"",
+    "test": "echo \"@raven/mcp: pending A8 implementation\""
+  }
+}

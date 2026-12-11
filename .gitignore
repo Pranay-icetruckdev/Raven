@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Expo & React Native
+.expo/
+dist/
+web-build/
+apps/mobile/android/
+apps/mobile/ios/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+metro-health-check*
+
+# Build outputs & caches
+*.tsbuildinfo
+coverage/
+.turbo/
+
+# Environment & secrets (NEVER commit keys)
+.env
+.env.*
+!.env.example
+
+# Local LLM weights & test artifacts
+*.gguf
+*.gguf.part
+*.bin
+models/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

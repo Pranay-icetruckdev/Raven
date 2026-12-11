@@ -1,0 +1,11 @@
+{
+  "name": "@raven/native-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline on-device ToolProviders: notes, file search, calculator, clipboard, date/time, calendar (Owner: A8)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "echo \"@raven/native-tools: pending A8 implementation\"",
+    "test": "echo \"@raven/native-tools: pending A8 implementation\""
+  }
+}
