@@ -17,7 +17,7 @@ import type {
 } from './types';
 
 const DEFAULT_N_CTX = 2048;
-const DEFAULT_N_BATCH = 256;
+const DEFAULT_N_BATCH = 512;
 const DEFAULT_N_THREADS = 4;
 const AVAIL_RAM_SAFETY_RATIO = 0.85;
 
@@ -47,9 +47,9 @@ function resolveCapabilities(
   nCtx: number,
   hasVision: boolean
 ): EngineCapabilities {
-  const { jinja } = context.model.chatTemplates;
+  const jinja = context.model?.chatTemplates?.jinja;
   const toolsSupported = Boolean(
-    jinja.toolUseCaps?.toolCalls || jinja.defaultCaps.toolCalls
+    jinja?.toolUseCaps?.toolCalls || jinja?.defaultCaps?.toolCalls
   );
   return {
     vision: hasVision,
@@ -256,17 +256,18 @@ export class LocalEngine implements ChatEngine {
         }
       })
       .then((res) => {
-        const finishReason: ChatToken['finishReason'] = this.stopRequested || res.interrupted
+        const rawToolCalls = Array.isArray(res?.tool_calls) ? res.tool_calls : [];
+        const finishReason: ChatToken['finishReason'] = this.stopRequested || res?.interrupted
           ? 'cancelled'
-          : res.tool_calls.length > 0
+          : rawToolCalls.length > 0
             ? 'tool_calls'
-            : res.stopped_limit > 0
+            : (res?.stopped_limit ?? 0) > 0
               ? 'length'
               : 'stop';
 
         const toolCalls =
-          res.tool_calls.length > 0
-            ? res.tool_calls.map((tc, index) => ({
+          rawToolCalls.length > 0
+            ? rawToolCalls.map((tc, index) => ({
                 id: tc.id ?? `call_${index}`,
                 name: tc.function.name,
                 argumentsJson: tc.function.arguments
@@ -279,8 +280,8 @@ export class LocalEngine implements ChatEngine {
           finishReason,
           ...(toolCalls ? { toolCalls } : {}),
           usage: {
-            promptTokens: res.tokens_evaluated,
-            completionTokens: res.tokens_predicted
+            promptTokens: res?.tokens_evaluated ?? 0,
+            completionTokens: res?.tokens_predicted ?? 0
           }
         });
       })

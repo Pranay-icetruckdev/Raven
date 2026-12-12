@@ -1,204 +1,348 @@
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { UseCaseIntent } from '@raven/contracts';
+import Svg, { Path } from 'react-native-svg';
 
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, Spacing } from '@/constants/theme';
+import {
+  AnimatedProgressBar,
+  GlassButton,
+  MattePill,
+} from '@/components/raven/LiquidGlass';
+import { WorkspaceTopBar } from '@/components/raven/WorkspaceTopBar';
+import { RavenColors, RavenMonoStyle } from '@/constants/ravenTheme';
 import { M1_STARTER_MODEL } from '@/services/m1LocalModel';
 import { useRavenStore } from '@/store/useRavenStore';
 
-const ALL_INTENTS: Array<{ id: UseCaseIntent; label: string }> = [
-  { id: 'chatting', label: 'Chatting' },
-  { id: 'study', label: 'Study' },
-  { id: 'coding', label: 'Coding' },
-  { id: 'writing', label: 'Writing & scripts' },
-  { id: 'summarise', label: 'Summarise docs' },
-  { id: 'images', label: 'Understand images' },
-];
-
-function formatGb(bytes: number): string {
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 export default function ModelsScreen() {
+  const router = useRouter();
   const {
-    deviceProfile,
-    intents,
-    prefersSpeed,
+    freeStorageBytes,
+    totalStorageBytes,
+    installedGgufs,
     recommendations,
-    downloads,
     localEngineReady,
     localLoadStatus,
     localLoadProgress,
     localModelLabel,
-    starterInstalled,
+    localError,
+    activeModelId,
     lastBenchmark,
-    toggleIntent,
-    setPrefersSpeed,
-    startMockDownload,
+    starterInstalled,
+    refreshInstalledModels,
+    downloadAndLoadStarterModel,
+    cancelStarterModelDownload,
     loadInstalledStarterModel,
+    loadLocalModelRecord,
     pickAndLoadLocalModel,
     unloadLocalModel,
-    removeStarterModel,
+    removeLocalModel,
     runLocalBenchmark,
+    showToast,
   } = useRavenStore();
 
+  const usedModelBytes = installedGgufs.reduce((sum, m) => sum + m.sizeBytes, 0);
+  const freeFrac =
+    totalStorageBytes > 0
+      ? Math.min(1, Math.max(0.08, (totalStorageBytes - freeStorageBytes) / totalStorageBytes))
+      : 0.2;
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <ThemedText type="subtitle">Models & Local Engine (M1)</ThemedText>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <WorkspaceTopBar
+        title="Models & Storage"
+        subtitle={`${formatBytes(usedModelBytes)} models • ${formatBytes(freeStorageBytes)} free`}
+        rightAccessibilityLabel="Refresh installed models"
+        onRightPress={() => {
+          refreshInstalledModels();
+          showToast('Local GGUF storage refreshed');
+        }}
+        rightIcon={
+          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M20 11A8 8 0 1 0 18.3 16.5M20 4V11H13"
+              stroke={RavenColors.textPrimary}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        }
+      />
 
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <ThemedText type="smallBold">M1 Real Inference (`llama.rn`)</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Starter: {M1_STARTER_MODEL.displayName} (~{M1_STARTER_MODEL.approxSizeMb} MB, nCtx{' '}
-              {M1_STARTER_MODEL.nCtx})
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Status:{' '}
-              {localEngineReady
-                ? `Loaded (${localModelLabel})`
-                : `${localLoadStatus}${localLoadProgress > 0 ? ` (${Math.round(localLoadProgress * 100)}%)` : ''}`}
-            </ThemedText>
-            <View style={styles.chipRow}>
-              {localEngineReady ? (
-                <>
-                  <Pressable onPress={() => void runLocalBenchmark()}>
-                    <ThemedView type="backgroundSelected" style={styles.toggle}>
-                      <ThemedText type="smallBold">Run Bench</ThemedText>
-                    </ThemedView>
-                  </Pressable>
-                  <Pressable onPress={() => void unloadLocalModel()}>
-                    <ThemedView type="background" style={styles.toggle}>
-                      <ThemedText type="small">Unload</ThemedText>
-                    </ThemedView>
-                  </Pressable>
-                </>
-              ) : (
-                <Pressable onPress={() => void loadInstalledStarterModel()}>
-                  <ThemedView type="backgroundSelected" style={styles.toggle}>
-                    <ThemedText type="smallBold">
-                      {starterInstalled ? 'Load Starter GGUF' : 'Download & Load Starter'}
-                    </ThemedText>
-                  </ThemedView>
-                </Pressable>
-              )}
-              <Pressable onPress={() => void pickAndLoadLocalModel()}>
-                <ThemedView type="background" style={styles.toggle}>
-                  <ThemedText type="small">Pick Local .gguf</ThemedText>
-                </ThemedView>
-              </Pressable>
-              {starterInstalled ? (
-                <Pressable onPress={() => void removeStarterModel()}>
-                  <ThemedView type="background" style={styles.toggle}>
-                    <ThemedText type="small">Delete Starter</ThemedText>
-                  </ThemedView>
-                </Pressable>
-              ) : null}
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Storage Bar */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.secText}>Internal App Storage</Text>
+            <Text style={[styles.monoText, RavenMonoStyle]}>
+              {formatBytes(usedModelBytes)} models / {formatBytes(freeStorageBytes)} free
+            </Text>
+          </View>
+          <View style={styles.barSpacer}>
+            <AnimatedProgressBar progress={freeFrac} />
+          </View>
+        </View>
+
+        {/* Active M1 Runtime */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardHeading}>Local Engine (`llama.rn`)</Text>
+            <MattePill
+              label={localEngineReady ? 'Loaded' : localLoadStatus}
+              crimson={localEngineReady}
+              mono
+            />
+          </View>
+          <Text style={[styles.subMono, RavenMonoStyle]}>
+            {localEngineReady
+              ? `Active: ${localModelLabel}`
+              : `${M1_STARTER_MODEL.displayName} (~${M1_STARTER_MODEL.approxSizeMb} MB, nCtx ${M1_STARTER_MODEL.nCtx})`}
+          </Text>
+
+          {localLoadStatus === 'downloading' || localLoadStatus === 'loading' ? (
+            <View style={styles.barSpacer}>
+              <Text style={[styles.subMono, RavenMonoStyle]}>
+                {localLoadStatus === 'downloading'
+                  ? `Downloading GGUF • ${Math.round(localLoadProgress * 100)}%`
+                  : `Mapping weights into RAM • ${Math.round(localLoadProgress * 100)}%`}
+              </Text>
+              <AnimatedProgressBar progress={localLoadProgress} />
             </View>
-            {lastBenchmark ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                Last bench: prompt {lastBenchmark.promptTokensPerSec} tok/s • decode{' '}
-                {lastBenchmark.decodeTokensPerSec} tok/s
-              </ThemedText>
-            ) : null}
-          </ThemedView>
+          ) : null}
 
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <ThemedText type="smallBold">Silent Device Profile (Mock 4 GB Tier until M3)</ThemedText>
-            {deviceProfile ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                RAM: {formatGb(deviceProfile.totalRamBytes)} total /{' '}
-                {formatGb(deviceProfile.availRamBytes)} free • Storage:{' '}
-                {formatGb(deviceProfile.freeStorageBytes)} free • ABI:{' '}
-                {deviceProfile.abi.join(', ')}
-              </ThemedText>
+          {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
+
+          {lastBenchmark ? (
+            <Text style={[styles.subMono, RavenMonoStyle]}>
+              Bench: {lastBenchmark.decodeTokensPerSec} tok/s decode •{' '}
+              {lastBenchmark.promptTokensPerSec} tok/s prompt
+            </Text>
+          ) : null}
+
+          <View style={styles.btnGrid}>
+            {localEngineReady ? (
+              <>
+                <GlassButton
+                  label="Run Bench"
+                  variant="crimson"
+                  onPress={() => void runLocalBenchmark()}
+                  style={styles.flex1}
+                />
+                <GlassButton
+                  label="Unload"
+                  onPress={() => void unloadLocalModel()}
+                  style={styles.flex1}
+                />
+              </>
+            ) : localLoadStatus === 'downloading' ? (
+              <GlassButton
+                label="Cancel Download"
+                onPress={cancelStarterModelDownload}
+                style={styles.flex1}
+              />
             ) : (
-              <ThemedText type="small" themeColor="textSecondary">
-                Scanning device...
-              </ThemedText>
+              <GlassButton
+                label={starterInstalled ? 'Load Qwen 0.5B' : 'Download Qwen 0.5B'}
+                variant="crimson"
+                onPress={() =>
+                  void (starterInstalled
+                    ? loadInstalledStarterModel()
+                    : downloadAndLoadStarterModel())
+                }
+                style={styles.flex1}
+              />
             )}
-          </ThemedView>
+          </View>
 
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <ThemedText type="smallBold">Use-case checklist (pick up to 3)</ThemedText>
-            <View style={styles.chipRow}>
-              {ALL_INTENTS.map((item) => {
-                const selected = intents.includes(item.id);
+          <GlassButton
+            label="Import local .gguf from device"
+            onPress={() => void pickAndLoadLocalModel()}
+          />
+        </View>
+
+        {/* Installed Local Models */}
+        <View>
+          <Text style={styles.sectionHeading}>Installed Local Models</Text>
+          <View style={styles.group}>
+            {installedGgufs.length === 0 ? (
+              <View style={styles.groupRow}>
+                <Text style={styles.secText}>
+                  No GGUF models in app storage yet. Download Qwen 0.5B or import a .gguf file.
+                </Text>
+              </View>
+            ) : (
+              installedGgufs.map((m, idx) => {
+                const isActive = localEngineReady && activeModelId === m.id;
                 return (
-                  <Pressable key={item.id} onPress={() => toggleIntent(item.id)}>
-                    <ThemedView
-                      type={selected ? 'backgroundSelected' : 'background'}
-                      style={styles.chip}>
-                      <ThemedText type="small">{item.label}</ThemedText>
-                    </ThemedView>
-                  </Pressable>
+                  <View
+                    key={m.fileName}
+                    style={[
+                      styles.groupRow,
+                      idx === installedGgufs.length - 1 && styles.lastRow,
+                    ]}>
+                    <View style={styles.flex1}>
+                      <View style={styles.rowGap}>
+                        <Text style={styles.rowTitle}>{m.displayName}</Text>
+                        {isActive ? <MattePill label="Active" crimson /> : null}
+                      </View>
+                      <Text style={[styles.subMono, RavenMonoStyle]}>
+                        {formatBytes(m.sizeBytes)} • {m.fileName}
+                      </Text>
+                    </View>
+                    <View style={styles.rowGap}>
+                      {!isActive ? (
+                        <MattePill
+                          label="Use"
+                          onPress={() => void loadLocalModelRecord(m)}
+                        />
+                      ) : null}
+                      <Pressable onPress={() => void removeLocalModel(m)}>
+                        <Text style={styles.deleteBtn}>✕</Text>
+                      </Pressable>
+                    </View>
+                  </View>
                 );
-              })}
-            </View>
-            <Pressable onPress={() => setPrefersSpeed(!prefersSpeed)}>
-              <ThemedView type="backgroundSelected" style={styles.toggle}>
-                <ThemedText type="small">
-                  Priority: {prefersSpeed ? 'Prefer faster replies' : 'Prefer smarter replies'}
-                </ThemedText>
-              </ThemedView>
-            </Pressable>
-          </ThemedView>
+              })
+            )}
+          </View>
+        </View>
 
-          <ThemedText type="smallBold">Catalog Preview (M2 Download Manager)</ThemedText>
-          {recommendations.length === 0 ? (
-            <ThemedView type="backgroundElement" style={styles.card}>
-              <ThemedText type="small" themeColor="textSecondary">
-                No local model fits this device RAM budget for the selected constraints (e.g.
-                on-device vision requires 6 GB+ tier). Use OCR fallback or cloud mode.
-              </ThemedText>
-            </ThemedView>
-          ) : (
-            recommendations.map((rec) => {
-              const dl = downloads[rec.entry.id];
-              return (
-                <ThemedView key={rec.entry.id} type="backgroundElement" style={styles.card}>
-                  <ThemedText type="smallBold">
-                    [{rec.slot.toUpperCase()}] {rec.entry.displayName}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {rec.entry.quant} • ~{rec.estimatedTokensPerSec} tok/s est • nCtx{' '}
-                    {rec.recommendedCtx} • Est RAM {formatGb(rec.estimatedMemoryBytes)}
-                  </ThemedText>
-                  <Pressable onPress={() => void startMockDownload(rec.entry)}>
-                    <ThemedView type="backgroundSelected" style={styles.toggle}>
-                      <ThemedText type="smallBold">
-                        {dl?.status === 'completed'
-                          ? 'Installed (mock)'
-                          : dl
-                            ? `${dl.status} (${Math.round(dl.progress * 100)}%)`
-                            : 'One-tap Download (mock)'}
-                      </ThemedText>
-                    </ThemedView>
-                  </Pressable>
-                </ThemedView>
-              );
-            })
-          )}
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        {/* Curated Catalog Preview */}
+        <View>
+          <Text style={styles.sectionHeading}>Curated Device-Fit Catalog (M2)</Text>
+          <View style={styles.group}>
+            {recommendations.map((rec, idx) => (
+              <View
+                key={rec.entry.id}
+                style={[
+                  styles.groupRow,
+                  idx === recommendations.length - 1 && styles.lastRow,
+                ]}>
+                <View style={styles.flex1}>
+                  <Text style={styles.rowTitle}>{rec.entry.displayName}</Text>
+                  <Text style={[styles.subMono, RavenMonoStyle]}>
+                    {formatBytes(rec.entry.sizeBytes)} • ~{rec.estimatedTokensPerSec} tok/s • nCtx{' '}
+                    {rec.recommendedCtx}
+                  </Text>
+                </View>
+                <MattePill
+                  label="Fit View"
+                  crimson
+                  onPress={() => router.push('/models-fit')}
+                />
+              </View>
+            ))}
+          </View>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  safeArea: { flex: 1, paddingBottom: BottomTabInset + Spacing.two },
-  scroll: { padding: Spacing.three, gap: Spacing.three },
-  card: { padding: Spacing.three, borderRadius: Spacing.three, gap: Spacing.two },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  chip: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.one, borderRadius: Spacing.three },
-  toggle: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderRadius: Spacing.three,
+  safeArea: {
+    flex: 1,
+  },
+  scroll: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 36,
+    gap: 20,
+  },
+  card: {
+    backgroundColor: RavenColors.bgCard,
+    borderWidth: 1,
+    borderColor: RavenColors.borderHairline,
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+  },
+  cardHeading: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: RavenColors.textPrimary,
+  },
+  sectionHeading: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+    color: RavenColors.textPrimary,
+    marginBottom: 10,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  rowGap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  flex1: {
+    flex: 1,
+  },
+  secText: {
+    fontSize: 13,
+    color: RavenColors.textSecondary,
+  },
+  monoText: {
+    fontSize: 12,
+    color: RavenColors.textPrimary,
+  },
+  subMono: {
+    fontSize: 11.5,
+    color: RavenColors.textSecondary,
+  },
+  barSpacer: {
+    marginTop: 4,
+    gap: 6,
+  },
+  btnGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  errorText: {
+    fontSize: 12,
+    color: RavenColors.crimsonText,
+  },
+  group: {
+    backgroundColor: RavenColors.bgCard,
+    borderWidth: 1,
+    borderColor: RavenColors.borderHairline,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  groupRow: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: RavenColors.borderHairline,
+  },
+  lastRow: {
+    borderBottomWidth: 0,
+  },
+  rowTitle: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: RavenColors.textPrimary,
+  },
+  deleteBtn: {
+    fontSize: 15,
+    color: RavenColors.textMuted,
+    paddingHorizontal: 6,
   },
 });

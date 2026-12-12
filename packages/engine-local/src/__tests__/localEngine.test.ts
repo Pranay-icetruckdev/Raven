@@ -237,4 +237,56 @@ describe('@raven/engine-local LocalEngine', () => {
     expect(result.decodeTokensPerSec).toBe(10);
     expect(result.nCtx).toBe(2048);
   });
+
+  it('handles undefined tool_calls on NativeCompletionResult without throwing', async () => {
+    const ctx = createFakeContext({
+      completion: jest.fn(async (_params, cb) => {
+        cb?.({ token: 'Hi' });
+        return {
+          text: 'Hi',
+          reasoning_content: '',
+          content: 'Hi',
+          chat_format: 0,
+          tokens_predicted: 1,
+          tokens_evaluated: 2,
+          draft_tokens: 0,
+          draft_tokens_accepted: 0,
+          truncated: false,
+          stopped_eos: true,
+          stopped_word: '',
+          stopped_limit: 0,
+          stopping_word: '',
+          context_full: false,
+          interrupted: false,
+          tokens_cached: 3,
+          timings: {
+            cache_n: 0,
+            prompt_n: 2,
+            prompt_ms: 20,
+            prompt_per_token_ms: 10,
+            prompt_per_second: 100,
+            predicted_n: 1,
+            predicted_ms: 50,
+            predicted_per_token_ms: 50,
+            predicted_per_second: 20
+          }
+        } as unknown as Awaited<ReturnType<LlamaContextHandle['completion']>>;
+      })
+    });
+
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'qwen-0.5b', modelPath: '/models/qwen.gguf' });
+
+    const tokens: string[] = [];
+    let finishReason: string | undefined;
+    for await (const tok of engine.generate({
+      messages: [{ role: 'user', content: 'ping' }]
+    })) {
+      if (tok.text) tokens.push(tok.text);
+      if (tok.done) finishReason = tok.finishReason;
+    }
+
+    expect(tokens.join('')).toBe('Hi');
+    expect(finishReason).toBe('stop');
+  });
 });

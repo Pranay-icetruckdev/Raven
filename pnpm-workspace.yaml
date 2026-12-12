@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 
 nodeLinker: hoisted
+verifyDepsBeforeRun: false
 
 allowBuilds:
   "@parcel/watcher": true
