@@ -5,6 +5,7 @@ import type { UseCaseIntent } from '@raven/contracts';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
+import { M1_STARTER_MODEL } from '@/services/m1LocalModel';
 import { useRavenStore } from '@/store/useRavenStore';
 
 const ALL_INTENTS: Array<{ id: UseCaseIntent; label: string }> = [
@@ -27,19 +28,86 @@ export default function ModelsScreen() {
     prefersSpeed,
     recommendations,
     downloads,
+    localEngineReady,
+    localLoadStatus,
+    localLoadProgress,
+    localModelLabel,
+    starterInstalled,
+    lastBenchmark,
     toggleIntent,
     setPrefersSpeed,
     startMockDownload,
+    loadInstalledStarterModel,
+    pickAndLoadLocalModel,
+    unloadLocalModel,
+    removeStarterModel,
+    runLocalBenchmark,
   } = useRavenStore();
 
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <ThemedText type="subtitle">Models & Device Fit (M0)</ThemedText>
+          <ThemedText type="subtitle">Models & Local Engine (M1)</ThemedText>
 
           <ThemedView type="backgroundElement" style={styles.card}>
-            <ThemedText type="smallBold">Silent Device Profile (Mock 4 GB Tier)</ThemedText>
+            <ThemedText type="smallBold">M1 Real Inference (`llama.rn`)</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Starter: {M1_STARTER_MODEL.displayName} (~{M1_STARTER_MODEL.approxSizeMb} MB, nCtx{' '}
+              {M1_STARTER_MODEL.nCtx})
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Status:{' '}
+              {localEngineReady
+                ? `Loaded (${localModelLabel})`
+                : `${localLoadStatus}${localLoadProgress > 0 ? ` (${Math.round(localLoadProgress * 100)}%)` : ''}`}
+            </ThemedText>
+            <View style={styles.chipRow}>
+              {localEngineReady ? (
+                <>
+                  <Pressable onPress={() => void runLocalBenchmark()}>
+                    <ThemedView type="backgroundSelected" style={styles.toggle}>
+                      <ThemedText type="smallBold">Run Bench</ThemedText>
+                    </ThemedView>
+                  </Pressable>
+                  <Pressable onPress={() => void unloadLocalModel()}>
+                    <ThemedView type="background" style={styles.toggle}>
+                      <ThemedText type="small">Unload</ThemedText>
+                    </ThemedView>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable onPress={() => void loadInstalledStarterModel()}>
+                  <ThemedView type="backgroundSelected" style={styles.toggle}>
+                    <ThemedText type="smallBold">
+                      {starterInstalled ? 'Load Starter GGUF' : 'Download & Load Starter'}
+                    </ThemedText>
+                  </ThemedView>
+                </Pressable>
+              )}
+              <Pressable onPress={() => void pickAndLoadLocalModel()}>
+                <ThemedView type="background" style={styles.toggle}>
+                  <ThemedText type="small">Pick Local .gguf</ThemedText>
+                </ThemedView>
+              </Pressable>
+              {starterInstalled ? (
+                <Pressable onPress={() => void removeStarterModel()}>
+                  <ThemedView type="background" style={styles.toggle}>
+                    <ThemedText type="small">Delete Starter</ThemedText>
+                  </ThemedView>
+                </Pressable>
+              ) : null}
+            </View>
+            {lastBenchmark ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                Last bench: prompt {lastBenchmark.promptTokensPerSec} tok/s • decode{' '}
+                {lastBenchmark.decodeTokensPerSec} tok/s
+              </ThemedText>
+            ) : null}
+          </ThemedView>
+
+          <ThemedView type="backgroundElement" style={styles.card}>
+            <ThemedText type="smallBold">Silent Device Profile (Mock 4 GB Tier until M3)</ThemedText>
             {deviceProfile ? (
               <ThemedText type="small" themeColor="textSecondary">
                 RAM: {formatGb(deviceProfile.totalRamBytes)} total /{' '}
@@ -79,7 +147,7 @@ export default function ModelsScreen() {
             </Pressable>
           </ThemedView>
 
-          <ThemedText type="smallBold">Recommendations</ThemedText>
+          <ThemedText type="smallBold">Catalog Preview (M2 Download Manager)</ThemedText>
           {recommendations.length === 0 ? (
             <ThemedView type="backgroundElement" style={styles.card}>
               <ThemedText type="small" themeColor="textSecondary">

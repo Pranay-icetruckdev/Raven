@@ -2,5 +2,11 @@ packages:
   - "apps/*"
   - "packages/*"
 
+nodeLinker: hoisted
+
 allowBuilds:
   "@parcel/watcher": true
+  llama.rn: true
+
+minimumReleaseAgeExclude:
+  - llama.rn@0.13.0

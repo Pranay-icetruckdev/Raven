@@ -3,9 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "description": "Local GGUF inference via llama.rn and 20-second device benchmark (Owner: A1)",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@raven/contracts": "workspace:*"
+  },
+  "peerDependencies": {
+    "llama.rn": ">=0.13.0"
+  },
+  "devDependencies": {
+    "llama.rn": "0.13.0"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "echo \"@raven/engine-local: pending A1 implementation\"",
-    "test": "echo \"@raven/engine-local: pending A1 implementation\""
+    "lint": "eslint src",
+    "test": "jest --passWithNoTests"
   }
 }

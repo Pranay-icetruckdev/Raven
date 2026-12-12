@@ -13,10 +13,11 @@ import type { ProviderId } from '@raven/contracts';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Colors, Spacing } from '@/constants/theme';
+import { M1_STARTER_MODEL } from '@/services/m1LocalModel';
 import { useRavenStore } from '@/store/useRavenStore';
 
 const ENGINE_PRESETS: Array<{ label: string; provider: ProviderId; modelId: string }> = [
-  { label: 'On-device (1B)', provider: 'local', modelId: 'llama-3.2-1b-instruct-q4km' },
+  { label: 'On-device (GGUF)', provider: 'local', modelId: M1_STARTER_MODEL.id },
   { label: 'Gemini 4 Hydrogen', provider: 'gemini', modelId: 'gemini-4-hydrogen' },
   { label: 'Groq Llama 3.1 8B', provider: 'groq', modelId: 'llama-3.1-8b-instant' },
 ];
@@ -31,8 +32,17 @@ export default function ChatScreen() {
     activeModelId,
     messages,
     isGenerating,
+    localEngineReady,
+    localLoadStatus,
+    localLoadProgress,
+    localModelLabel,
+    localError,
+    starterInstalled,
     initM0,
     setEngineTarget,
+    loadInstalledStarterModel,
+    cancelStarterModelDownload,
+    unloadLocalModel,
     sendMessage,
     stopGenerating,
   } = useRavenStore();
@@ -48,25 +58,38 @@ export default function ChatScreen() {
     void sendMessage(text);
   };
 
+  const statusText =
+    activeProvider !== 'local'
+      ? `Cloud (${activeProvider}) • BYOK mock until M6`
+      : localEngineReady
+        ? `On device • ${localModelLabel ?? activeModelId} (llama.rn)`
+        : localLoadStatus === 'downloading'
+          ? `Downloading starter GGUF... ${Math.round(localLoadProgress * 100)}%`
+          : localLoadStatus === 'loading'
+            ? `Loading GGUF into RAM... ${Math.round(localLoadProgress * 100)}%`
+            : 'On device • mock fallback (load starter GGUF below)';
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.header}>
-          <ThemedText type="subtitle">Raven Chat (M0)</ThemedText>
+          <ThemedText type="subtitle">Raven Chat (M1)</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {activeProvider === 'local'
-              ? 'On device • mock engine'
-              : `Cloud (${activeProvider}) • BYOK mock`}
+            {statusText}
           </ThemedText>
+          {localError ? (
+            <ThemedText type="small" style={styles.errorText}>
+              {localError}
+            </ThemedText>
+          ) : null}
         </View>
 
         <View style={styles.presetRow}>
           {ENGINE_PRESETS.map((preset) => {
-            const selected =
-              activeProvider === preset.provider && activeModelId === preset.modelId;
+            const selected = activeProvider === preset.provider;
             return (
               <Pressable
-                key={preset.modelId}
+                key={preset.provider}
                 onPress={() => setEngineTarget(preset.provider, preset.modelId)}>
                 <ThemedView
                   type={selected ? 'backgroundSelected' : 'backgroundElement'}
@@ -77,6 +100,34 @@ export default function ChatScreen() {
             );
           })}
         </View>
+
+        {activeProvider === 'local' ? (
+          <View style={styles.presetRow}>
+            {localLoadStatus === 'downloading' ? (
+              <Pressable onPress={cancelStarterModelDownload}>
+                <ThemedView type="backgroundSelected" style={styles.chip}>
+                  <ThemedText type="smallBold">Cancel Download</ThemedText>
+                </ThemedView>
+              </Pressable>
+            ) : localEngineReady ? (
+              <Pressable onPress={() => void unloadLocalModel()}>
+                <ThemedView type="backgroundElement" style={styles.chip}>
+                  <ThemedText type="small">Unload GGUF</ThemedText>
+                </ThemedView>
+              </Pressable>
+            ) : (
+              <Pressable onPress={() => void loadInstalledStarterModel()}>
+                <ThemedView type="backgroundSelected" style={styles.chip}>
+                  <ThemedText type="smallBold">
+                    {starterInstalled
+                      ? 'Load Starter GGUF (Qwen 0.5B)'
+                      : 'Download & Load Qwen 0.5B (~400 MB)'}
+                  </ThemedText>
+                </ThemedView>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
 
         <FlatList
           data={messages}
@@ -93,7 +144,7 @@ export default function ChatScreen() {
                 {item.role === 'user'
                   ? 'You'
                   : item.badge.origin === 'on_device'
-                    ? `On device (${item.badge.modelId})`
+                    ? `On device (${item.badge.modelId})${item.tokensPerSec ? ` • ${item.tokensPerSec} tok/s` : ''}`
                     : `Cloud (${item.badge.provider}: ${item.badge.modelId})`}
               </ThemedText>
               <ThemedText type="default">{item.content || '...'}</ThemedText>
@@ -148,6 +199,9 @@ const styles = StyleSheet.create({
   header: {
     paddingTop: Spacing.two,
     gap: Spacing.one,
+  },
+  errorText: {
+    color: '#ef4444',
   },
   presetRow: {
     flexDirection: 'row',

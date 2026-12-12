@@ -6,6 +6,7 @@
   "dependencies": {
     "@expo/ui": "~58.1.1",
     "@raven/contracts": "workspace:*",
+    "@raven/engine-local": "workspace:*",
     "@tanstack/react-query": "^5.90.0",
     "expo": "~58.1.2",
     "expo-constants": "~58.0.16",
@@ -22,6 +23,7 @@
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.1.0",
+    "llama.rn": "0.13.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",

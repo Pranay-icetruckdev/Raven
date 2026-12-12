@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  BenchmarkResult,
   CatalogEntry,
   ChatEngine,
   DeviceProfile,
@@ -21,13 +22,26 @@ import {
   MockDownloadManager,
   MockRecommender
 } from '@raven/contracts/mocks';
+import { LocalEngine } from '@raven/engine-local';
+import {
+  M1_STARTER_MODEL,
+  cancelStarterDownload,
+  deleteStarterModel,
+  downloadStarterModel,
+  getStarterModelFile,
+  isStarterModelInstalled,
+  pickLocalGgufFile
+} from '@/services/m1LocalModel';
 
 export interface UiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   badge: MessageBadge;
+  tokensPerSec?: number;
 }
+
+export type LocalLoadStatus = 'unloaded' | 'downloading' | 'loading' | 'ready' | 'error';
 
 interface RavenState {
   activeProvider: ProviderId;
@@ -40,11 +54,28 @@ interface RavenState {
   messages: UiChatMessage[];
   isGenerating: boolean;
   isGuest: boolean;
+
+  // M1 real local inference state
+  localEngineReady: boolean;
+  localLoadStatus: LocalLoadStatus;
+  localLoadProgress: number;
+  localModelLabel: string | null;
+  localError: string | null;
+  starterInstalled: boolean;
+  lastBenchmark: BenchmarkResult | null;
+
   initM0: () => Promise<void>;
   setEngineTarget: (provider: ProviderId, modelId: string) => void;
   toggleIntent: (intent: UseCaseIntent) => void;
   setPrefersSpeed: (prefersSpeed: boolean) => void;
   startMockDownload: (entry: CatalogEntry) => Promise<void>;
+  downloadAndLoadStarterModel: () => Promise<void>;
+  cancelStarterModelDownload: () => void;
+  loadInstalledStarterModel: () => Promise<void>;
+  pickAndLoadLocalModel: () => Promise<void>;
+  unloadLocalModel: () => Promise<void>;
+  removeStarterModel: () => Promise<void>;
+  runLocalBenchmark: () => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
   stopGenerating: () => void;
 }
@@ -53,10 +84,11 @@ const repo = new MockChatRepository();
 const profiler = new MockDeviceProfiler(MOCK_DEVICE_PROFILES.low4Gb);
 const recommender = new MockRecommender();
 const downloadManager = new MockDownloadManager();
+const realLocalEngine = new LocalEngine();
 
 let activeEngine: ChatEngine = new MockChatEngine({ kind: 'local', provider: 'local' });
 
-function buildEngine(provider: ProviderId): ChatEngine {
+function buildFallbackEngine(provider: ProviderId): ChatEngine {
   if (provider === 'local') {
     return new MockChatEngine({ kind: 'local', provider: 'local' });
   }
@@ -67,9 +99,56 @@ function buildEngine(provider: ProviderId): ChatEngine {
   });
 }
 
+async function loadIntoLocalEngine(
+  modelId: string,
+  modelPath: string,
+  displayName: string,
+  set: (partial: Partial<RavenState>) => void
+): Promise<void> {
+  set({
+    localLoadStatus: 'loading',
+    localLoadProgress: 0,
+    localError: null
+  });
+
+  try {
+    await realLocalEngine.load({
+      modelId,
+      modelPath,
+      nCtx: M1_STARTER_MODEL.nCtx,
+      nThreads: 4,
+      nBatch: 256,
+      nGpuLayers: 0,
+      useMmap: true,
+      onProgress: (progress) => {
+        set({ localLoadProgress: Math.min(1, Math.max(0, progress / 100)) });
+      }
+    });
+    activeEngine = realLocalEngine;
+    set({
+      activeProvider: 'local',
+      activeModelId: modelId,
+      localEngineReady: true,
+      localLoadStatus: 'ready',
+      localLoadProgress: 1,
+      localModelLabel: displayName,
+      localError: null
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    activeEngine = buildFallbackEngine('local');
+    set({
+      localEngineReady: false,
+      localLoadStatus: 'error',
+      localLoadProgress: 0,
+      localError: message
+    });
+  }
+}
+
 export const useRavenStore = create<RavenState>((set, get) => ({
   activeProvider: 'local',
-  activeModelId: 'llama-3.2-1b-instruct-q4km',
+  activeModelId: M1_STARTER_MODEL.id,
   intents: ['chatting'],
   prefersSpeed: true,
   deviceProfile: null,
@@ -80,28 +159,41 @@ export const useRavenStore = create<RavenState>((set, get) => ({
       id: 'welcome_1',
       role: 'assistant',
       content:
-        'Raven M0 shell ready. Local inference runs on-device via llama.rn in M1; right now you are testing the frozen @raven/contracts mocks.',
+        'Raven M1 ready. Tap "Load Starter GGUF" on the Chat or Models tab to run real offline llama.rn inference, or chat immediately using the mock fallback.',
       badge: {
         origin: 'on_device',
         provider: 'local',
-        modelId: 'llama-3.2-1b-instruct-q4km'
+        modelId: M1_STARTER_MODEL.id
       }
     }
   ],
   isGenerating: false,
   isGuest: true,
 
+  localEngineReady: false,
+  localLoadStatus: 'unloaded',
+  localLoadProgress: 0,
+  localModelLabel: null,
+  localError: null,
+  starterInstalled: false,
+  lastBenchmark: null,
+
   initM0: async () => {
     const profile = await profiler.getProfile();
     const { intents, prefersSpeed } = get();
     const recommendations = recommender.recommend(profile, intents, prefersSpeed);
-    await repo.createChat('M0 Smoke Chat');
-    set({ deviceProfile: profile, recommendations });
+    const starterInstalled = isStarterModelInstalled();
+    await repo.createChat('M1 Local Chat');
+    set({ deviceProfile: profile, recommendations, starterInstalled });
   },
 
   setEngineTarget: (provider, modelId) => {
     activeEngine.stop();
-    activeEngine = buildEngine(provider);
+    if (provider === 'local' && get().localEngineReady) {
+      activeEngine = realLocalEngine;
+    } else {
+      activeEngine = buildFallbackEngine(provider);
+    }
     set({ activeProvider: provider, activeModelId: modelId, isGenerating: false });
   },
 
@@ -148,11 +240,101 @@ export const useRavenStore = create<RavenState>((set, get) => ({
     }
   },
 
+  downloadAndLoadStarterModel: async () => {
+    if (get().localLoadStatus === 'downloading' || get().localLoadStatus === 'loading') {
+      return;
+    }
+    set({ localLoadStatus: 'downloading', localLoadProgress: 0, localError: null });
+    try {
+      const file = await downloadStarterModel((fraction) => {
+        set({ localLoadProgress: fraction });
+      });
+      set({ starterInstalled: true });
+      await loadIntoLocalEngine(
+        M1_STARTER_MODEL.id,
+        file.uri,
+        M1_STARTER_MODEL.displayName,
+        set
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({
+        localLoadStatus: 'error',
+        localLoadProgress: 0,
+        localError: message
+      });
+    }
+  },
+
+  cancelStarterModelDownload: () => {
+    cancelStarterDownload();
+    set({ localLoadStatus: 'unloaded', localLoadProgress: 0 });
+  },
+
+  loadInstalledStarterModel: async () => {
+    if (!isStarterModelInstalled()) {
+      await get().downloadAndLoadStarterModel();
+      return;
+    }
+    const file = getStarterModelFile();
+    await loadIntoLocalEngine(
+      M1_STARTER_MODEL.id,
+      file.uri,
+      M1_STARTER_MODEL.displayName,
+      set
+    );
+  },
+
+  pickAndLoadLocalModel: async () => {
+    try {
+      const file = await pickLocalGgufFile();
+      if (!file) return;
+      await loadIntoLocalEngine(file.name, file.uri, file.name, set);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ localLoadStatus: 'error', localError: message });
+    }
+  },
+
+  unloadLocalModel: async () => {
+    await realLocalEngine.unload();
+    activeEngine = buildFallbackEngine(get().activeProvider);
+    set({
+      localEngineReady: false,
+      localLoadStatus: 'unloaded',
+      localLoadProgress: 0,
+      localModelLabel: null
+    });
+  },
+
+  removeStarterModel: async () => {
+    if (get().localEngineReady && get().activeModelId === M1_STARTER_MODEL.id) {
+      await get().unloadLocalModel();
+    }
+    deleteStarterModel();
+    set({ starterInstalled: false });
+  },
+
+  runLocalBenchmark: async () => {
+    if (!get().localEngineReady) return;
+    try {
+      const result = await realLocalEngine.runBenchmark({
+        totalRamBytes: get().deviceProfile?.totalRamBytes,
+        deviceSocModel: get().deviceProfile?.socModel,
+        thermalStatus: get().deviceProfile?.thermalStatus
+      });
+      set({ lastBenchmark: result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ localError: message });
+    }
+  },
+
   sendMessage: async (text) => {
     const trimmed = text.trim();
     if (!trimmed || get().isGenerating) return;
 
-    const { activeProvider, activeModelId } = get();
+    const { activeProvider, activeModelId, localEngineReady } = get();
     const origin = activeProvider === 'local' ? 'on_device' : 'cloud';
     const privacyNote =
       activeProvider === 'gemini'
@@ -161,11 +343,18 @@ export const useRavenStore = create<RavenState>((set, get) => ({
           ? GROQ_FREE_TIER_DEFAULT_MODELS.find((m) => m.id === activeModelId)?.rateLimitNote
           : undefined;
 
+    const modelLabel =
+      activeProvider === 'local'
+        ? localEngineReady
+          ? `${activeModelId} (llama.rn)`
+          : `${activeModelId} (mock)`
+        : activeModelId;
+
     const userMsg: UiChatMessage = {
       id: `user_${Date.now()}`,
       role: 'user',
       content: trimmed,
-      badge: { origin, provider: activeProvider, modelId: activeModelId }
+      badge: { origin, provider: activeProvider, modelId: modelLabel }
     };
 
     const assistantId = `asst_${Date.now() + 1}`;
@@ -173,7 +362,7 @@ export const useRavenStore = create<RavenState>((set, get) => ({
       id: assistantId,
       role: 'assistant',
       content: '',
-      badge: { origin, provider: activeProvider, modelId: activeModelId, privacyNote }
+      badge: { origin, provider: activeProvider, modelId: modelLabel, privacyNote }
     };
 
     set((state) => ({
@@ -181,21 +370,55 @@ export const useRavenStore = create<RavenState>((set, get) => ({
       isGenerating: true
     }));
 
+    const startTime = Date.now();
+    let tokenCount = 0;
+
     try {
+      const history = get()
+        .messages.filter((m) => m.id !== assistantId && m.id !== 'welcome_1')
+        .slice(-6)
+        .map((m) => ({ role: m.role, content: m.content }));
+
       let acc = '';
       for await (const token of activeEngine.generate({
         modelId: activeModelId,
-        messages: [{ role: 'user', content: trimmed }]
+        maxTokens: 256,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are Raven, a concise, helpful offline-first mobile AI assistant.'
+          },
+          ...history
+        ]
       })) {
         if (token.text) {
           acc += token.text;
+          tokenCount += 1;
+          const elapsedSec = Math.max(0.05, (Date.now() - startTime) / 1000);
+          const tps = Number((tokenCount / elapsedSec).toFixed(1));
           set((state) => ({
             messages: state.messages.map((m) =>
-              m.id === assistantId ? { ...m, content: acc } : m
+              m.id === assistantId ? { ...m, content: acc, tokensPerSec: tps } : m
+            )
+          }));
+        }
+        if (token.done && token.usage?.completionTokens) {
+          const elapsedSec = Math.max(0.05, (Date.now() - startTime) / 1000);
+          const finalTps = Number((token.usage.completionTokens / elapsedSec).toFixed(1));
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              m.id === assistantId ? { ...m, tokensPerSec: finalTps } : m
             )
           }));
         }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set((state) => ({
+        messages: state.messages.map((m) =>
+          m.id === assistantId ? { ...m, content: `Error: ${msg}` } : m
+        )
+      }));
     } finally {
       set({ isGenerating: false });
     }

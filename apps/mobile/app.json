@@ -28,6 +28,8 @@
       "expo-router",
       "expo-dev-client",
       "expo-secure-store",
+      "llama.rn",
+      "./plugins/withShortCxxPath",
       [
         "expo-splash-screen",
         {
