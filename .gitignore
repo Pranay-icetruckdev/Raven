@@ -38,3 +38,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Private web app (kept out of open-source repo)
+apps/Raven-web/

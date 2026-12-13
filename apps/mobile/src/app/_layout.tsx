@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { DarkTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
+import { DarkTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -29,8 +29,12 @@ const RavenNavTheme = {
 };
 
 export default function RootLayout() {
+  const router = useRouter();
   const pathname = usePathname();
+  const checkedBootRoute = useRef(false);
   const initM0 = useRavenStore((s) => s.initM0);
+  const m0Ready = useRavenStore((s) => s.m0Ready);
+  const onboardingCompleted = useRavenStore((s) => s.onboardingCompleted);
   const drawerOpen = useRavenStore((s) => s.drawerOpen);
   const openDrawer = useRavenStore((s) => s.openDrawer);
   const closeDrawer = useRavenStore((s) => s.closeDrawer);
@@ -38,6 +42,14 @@ export default function RootLayout() {
   useEffect(() => {
     void initM0();
   }, [initM0]);
+
+  useEffect(() => {
+    if (!m0Ready || checkedBootRoute.current) return;
+    checkedBootRoute.current = true;
+    if (!onboardingCompleted && pathname !== '/welcome') {
+      router.replace('/welcome');
+    }
+  }, [m0Ready, onboardingCompleted, pathname, router]);
 
   const isWorkspaceScreen =
     pathname === '/' ||

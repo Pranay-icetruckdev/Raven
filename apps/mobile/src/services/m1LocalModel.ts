@@ -1,6 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as LegacyFS from 'expo-file-system/legacy';
+import { CURATED_CATALOG } from '@raven/catalog';
 
 export const M1_STARTER_MODEL = {
   id: 'qwen2.5-0.5b-instruct-q4km',
@@ -71,12 +72,17 @@ export function listInstalledGgufModels(): LocalGgufRecord[] {
     const models: LocalGgufRecord[] = [];
     for (const entry of entries) {
       if (entry instanceof File && entry.name.toLowerCase().endsWith('.gguf') && entry.size > 1024) {
+        const catalogMatch = CURATED_CATALOG.find(
+          (c) => c.file.toLowerCase() === entry.name.toLowerCase()
+        );
         const isStarter = entry.name === M1_STARTER_MODEL.fileName;
         models.push({
-          id: isStarter ? M1_STARTER_MODEL.id : entry.name,
-          displayName: isStarter
-            ? M1_STARTER_MODEL.displayName
-            : entry.name.replace(/\.gguf$/i, ''),
+          id: catalogMatch ? catalogMatch.id : isStarter ? M1_STARTER_MODEL.id : entry.name,
+          displayName: catalogMatch
+            ? catalogMatch.displayName
+            : isStarter
+              ? M1_STARTER_MODEL.displayName
+              : entry.name.replace(/\.gguf$/i, ''),
           fileName: entry.name,
           uri: entry.uri,
           sizeBytes: entry.size

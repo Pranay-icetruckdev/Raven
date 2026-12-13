@@ -1,29 +1,37 @@
 import { create } from 'zustand';
 import * as Device from 'expo-device';
+import * as SecureStore from 'expo-secure-store';
 import { Paths } from 'expo-file-system';
 import type {
   BenchmarkResult,
   CatalogEntry,
   ChatEngine,
   DeviceProfile,
+  DownloadPreflightResult,
   DownloadProgress,
+  DownloadStartOptions,
   MessageBadge,
   ProviderId,
+  RamTier,
   Recommendation,
   UseCaseIntent,
 } from '@raven/contracts';
+import { CURATED_CATALOG } from '@raven/catalog';
 import {
   GEMINI_FREE_TIER_MODELS,
   GROQ_FREE_TIER_DEFAULT_MODELS,
 } from '@raven/contracts';
 import {
-  MOCK_DEVICE_PROFILES,
   MockChatEngine,
   MockChatRepository,
-  MockDownloadManager,
-  MockRecommender,
 } from '@raven/contracts/mocks';
+import { createDeviceProfiler } from '@raven/device';
 import { LocalEngine } from '@raven/engine-local';
+import { RavenRecommender } from '@raven/recommender';
+import {
+  createMobileDownloadManager,
+  detectPausedCatalogDownloads,
+} from '@/services/mobileDownloadManager';
 import {
   M1_STARTER_MODEL,
   cancelStarterDownload,
@@ -77,14 +85,21 @@ interface RavenState {
   showHybridBanner: boolean;
 
   // Device, Onboarding & Recommender state
+  m0Ready: boolean;
+  onboardingCompleted: boolean;
   intents: UseCaseIntent[];
   prefersSpeed: boolean;
   deviceProfile: DeviceProfile | null;
   deviceLabel: string;
+  ramTier: RamTier;
+  safeMemoryBudgetBytes: number;
   freeStorageBytes: number;
   totalStorageBytes: number;
+  catalog: readonly CatalogEntry[];
   recommendations: Recommendation[];
+  benchmarks: BenchmarkResult[];
   downloads: Record<string, DownloadProgress>;
+  acceptedLicenses: Record<string, boolean>;
 
   // M1 real local inference state
   installedGgufs: LocalGgufRecord[];
@@ -94,7 +109,15 @@ interface RavenState {
   localModelLabel: string | null;
   localError: string | null;
   starterInstalled: boolean;
+  isRunningBench: boolean;
   lastBenchmark: BenchmarkResult | null;
+
+  // Generation & Cloud BYOK state
+  maxOutputTokens: number;
+  selectedGeminiModelId: string;
+  selectedGroqModelId: string;
+  hasGeminiKey: boolean;
+  hasGroqKey: boolean;
 
   // Context & Memory state (Prototype 06)
   pinnedMemory: string[];
@@ -108,6 +131,8 @@ interface RavenState {
 
   // Actions
   initM0: () => Promise<void>;
+  refreshDeviceProfile: () => Promise<void>;
+  completeOnboarding: () => Promise<void>;
   refreshInstalledModels: () => void;
   openDrawer: () => void;
   closeDrawer: () => void;
@@ -122,7 +147,18 @@ interface RavenState {
 
   toggleIntent: (intent: UseCaseIntent) => void;
   setPrefersSpeed: (prefersSpeed: boolean) => void;
-  startMockDownload: (entry: CatalogEntry) => Promise<void>;
+  acceptCatalogLicense: (modelId: string) => void;
+  preflightCatalogDownload: (
+    entry: CatalogEntry,
+    options?: DownloadStartOptions
+  ) => Promise<DownloadPreflightResult>;
+  startCatalogDownload: (
+    entry: CatalogEntry,
+    options?: DownloadStartOptions
+  ) => Promise<void>;
+  pauseCatalogDownload: (modelId: string) => Promise<void>;
+  resumeCatalogDownload: (entry: CatalogEntry) => Promise<void>;
+  cancelCatalogDownload: (modelId: string) => Promise<void>;
 
   downloadAndLoadStarterModel: () => Promise<void>;
   cancelStarterModelDownload: () => void;
@@ -141,6 +177,10 @@ interface RavenState {
   toggleOriginalTurns: () => void;
 
   toggleLocalFirst: () => void;
+  setMaxOutputTokens: (tokens: number) => void;
+  setSelectedCloudModel: (provider: 'gemini' | 'groq', modelId: string) => void;
+  saveProviderApiKey: (provider: 'gemini' | 'groq', key: string) => Promise<void>;
+  clearProviderApiKey: (provider: 'gemini' | 'groq') => Promise<void>;
   toggleMcpServer: (index: number) => void;
   toggleOfflineTool: (index: number) => void;
   openMcpSheet: () => void;
@@ -149,9 +189,38 @@ interface RavenState {
 }
 
 const repo = new MockChatRepository();
-const recommender = new MockRecommender();
-const downloadManager = new MockDownloadManager();
+const deviceProfiler = createDeviceProfiler({
+  totalRamBytes:
+    typeof Device.totalMemory === 'number' && Device.totalMemory > 0
+      ? Device.totalMemory
+      : 4 * 1024 * 1024 * 1024,
+  availRamBytes:
+    typeof Device.totalMemory === 'number' && Device.totalMemory > 0
+      ? Math.round(Device.totalMemory * 0.58)
+      : Math.round(2.3 * 1024 * 1024 * 1024),
+  freeStorageBytes:
+    typeof Paths.availableDiskSpace === 'number' && Paths.availableDiskSpace > 0
+      ? Paths.availableDiskSpace
+      : 12 * 1024 * 1024 * 1024,
+  abi:
+    Device.supportedCpuArchitectures && Device.supportedCpuArchitectures.length > 0
+      ? Device.supportedCpuArchitectures
+      : ['arm64-v8a'],
+  socModel: Device.modelName ?? 'Android',
+  androidApi: Device.platformApiLevel ?? 34,
+  cpuCores: 8,
+  hasVulkan: false,
+  isLowRamDevice: false,
+  thermalStatus: 'unknown',
+  isBatterySaverOn: false,
+});
+const recommender = new RavenRecommender(CURATED_CATALOG);
 const realLocalEngine = new LocalEngine();
+const downloadManager = createMobileDownloadManager({
+  onModelInstalled: async (installed) => {
+    await repo.saveInstalledModel(installed);
+  },
+});
 
 let activeEngine: ChatEngine = new MockChatEngine({ kind: 'local', provider: 'local' });
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -165,53 +234,6 @@ function buildFallbackEngine(provider: ProviderId): ChatEngine {
     provider,
     capabilities: { vision: true, tools: true, maxCtx: 131_072 },
   });
-}
-
-function readRealDeviceSnapshot(): {
-  profile: DeviceProfile;
-  deviceLabel: string;
-  freeStorageBytes: number;
-  totalStorageBytes: number;
-} {
-  const base = MOCK_DEVICE_PROFILES.low4Gb!;
-  const totalRamBytes =
-    typeof Device.totalMemory === 'number' && Device.totalMemory > 0
-      ? Device.totalMemory
-      : base.totalRamBytes;
-
-  let freeStorageBytes = base.freeStorageBytes;
-  let totalStorageBytes = 64 * 1024 * 1024 * 1024;
-  try {
-    if (typeof Paths.availableDiskSpace === 'number' && Paths.availableDiskSpace > 0) {
-      freeStorageBytes = Paths.availableDiskSpace;
-    }
-    if (typeof Paths.totalDiskSpace === 'number' && Paths.totalDiskSpace > 0) {
-      totalStorageBytes = Paths.totalDiskSpace;
-    }
-  } catch {
-    // Fallback to mock storage metrics on web.
-  }
-
-  const abi =
-    Device.supportedCpuArchitectures && Device.supportedCpuArchitectures.length > 0
-      ? Device.supportedCpuArchitectures
-      : base.abi;
-
-  const profile: DeviceProfile = {
-    ...base,
-    totalRamBytes,
-    availRamBytes: Math.round(totalRamBytes * 0.58),
-    freeStorageBytes,
-    abi,
-    socModel: Device.modelName ?? base.socModel,
-  };
-
-  return {
-    profile,
-    deviceLabel: Device.modelName ?? (Device.isDevice ? 'Android Handset' : 'Android Emulator'),
-    freeStorageBytes,
-    totalStorageBytes,
-  };
 }
 
 const INITIAL_CHATS: ChatThreadItem[] = [
@@ -306,6 +328,7 @@ async function loadIntoLocalEngine(
   set({
     localLoadStatus: 'loading',
     localLoadProgress: 0,
+    localModelLabel: displayName,
     localError: null,
   });
 
@@ -357,14 +380,21 @@ export const useRavenStore = create<RavenState>((set, get) => ({
   isGenerating: false,
   showHybridBanner: true,
 
+  m0Ready: false,
+  onboardingCompleted: true,
   intents: ['chatting', 'coding', 'study'],
   prefersSpeed: true,
   deviceProfile: null,
   deviceLabel: 'Scanning...',
+  ramTier: '4gb',
+  safeMemoryBudgetBytes: 1.8 * 1024 * 1024 * 1024,
   freeStorageBytes: 0,
   totalStorageBytes: 0,
+  catalog: CURATED_CATALOG,
   recommendations: [],
+  benchmarks: [],
   downloads: {},
+  acceptedLicenses: {},
 
   installedGgufs: [],
   localEngineReady: false,
@@ -373,7 +403,13 @@ export const useRavenStore = create<RavenState>((set, get) => ({
   localModelLabel: null,
   localError: null,
   starterInstalled: false,
+  isRunningBench: false,
   lastBenchmark: null,
+  maxOutputTokens: 1024,
+  selectedGeminiModelId: 'gemini-4-hydrogen',
+  selectedGroqModelId: 'llama-3.1-8b-instant',
+  hasGeminiKey: false,
+  hasGroqKey: false,
 
   pinnedMemory: ['CS student', 'Answer concisely', 'Prefer TypeScript & C++20'],
   showOriginalTurns: false,
@@ -392,21 +428,70 @@ export const useRavenStore = create<RavenState>((set, get) => ({
   ],
 
   initM0: async () => {
-    const snapshot = readRealDeviceSnapshot();
-    const { intents, prefersSpeed } = get();
-    const recommendations = recommender.recommend(snapshot.profile, intents, prefersSpeed);
+    const [snapshot, geminiKey, groqKey, onboardingFlag] = await Promise.all([
+      deviceProfiler.getSnapshot(),
+      SecureStore.getItemAsync('raven_byok_gemini').catch(() => null),
+      SecureStore.getItemAsync('raven_byok_groq').catch(() => null),
+      SecureStore.getItemAsync('raven_onboarding_done').catch(() => null),
+    ]);
+    const { intents, prefersSpeed, benchmarks } = get();
+    const recommendations = recommender.recommend(
+      snapshot.profile,
+      intents,
+      prefersSpeed,
+      benchmarks
+    );
     const starterInstalled = isStarterModelInstalled();
     const installedGgufs = listInstalledGgufModels();
+    const pausedDownloads = detectPausedCatalogDownloads(CURATED_CATALOG);
     await repo.createChat('M1 Local Chat');
     set({
+      m0Ready: true,
+      onboardingCompleted: onboardingFlag === '1',
       deviceProfile: snapshot.profile,
-      deviceLabel: snapshot.deviceLabel,
-      freeStorageBytes: snapshot.freeStorageBytes,
+      deviceLabel:
+        snapshot.modelName ??
+        Device.modelName ??
+        (Device.isDevice ? 'Android Handset' : 'Android Emulator'),
+      ramTier: snapshot.ramTier,
+      safeMemoryBudgetBytes: snapshot.safeMemoryBudgetBytes,
+      freeStorageBytes: snapshot.profile.freeStorageBytes,
       totalStorageBytes: snapshot.totalStorageBytes,
       recommendations,
       starterInstalled,
       installedGgufs,
+      downloads: pausedDownloads,
+      hasGeminiKey: Boolean(geminiKey && geminiKey.trim().length > 0),
+      hasGroqKey: Boolean(groqKey && groqKey.trim().length > 0),
     });
+  },
+
+  refreshDeviceProfile: async () => {
+    const snapshot = await deviceProfiler.getSnapshot();
+    const { intents, prefersSpeed, benchmarks } = get();
+    const recommendations = recommender.recommend(
+      snapshot.profile,
+      intents,
+      prefersSpeed,
+      benchmarks
+    );
+    set({
+      deviceProfile: snapshot.profile,
+      deviceLabel:
+        snapshot.modelName ??
+        Device.modelName ??
+        (Device.isDevice ? 'Android Handset' : 'Android Emulator'),
+      ramTier: snapshot.ramTier,
+      safeMemoryBudgetBytes: snapshot.safeMemoryBudgetBytes,
+      freeStorageBytes: snapshot.profile.freeStorageBytes,
+      totalStorageBytes: snapshot.totalStorageBytes,
+      recommendations,
+    });
+  },
+
+  completeOnboarding: async () => {
+    await SecureStore.setItemAsync('raven_onboarding_done', '1').catch(() => undefined);
+    set({ onboardingCompleted: true });
   },
 
   refreshInstalledModels: () => {
@@ -482,7 +567,7 @@ export const useRavenStore = create<RavenState>((set, get) => ({
 
     const profile = get().deviceProfile;
     const recommendations = profile
-      ? recommender.recommend(profile, next, get().prefersSpeed)
+      ? recommender.recommend(profile, next, get().prefersSpeed, get().benchmarks)
       : get().recommendations;
     set({ intents: next, recommendations });
   },
@@ -490,12 +575,27 @@ export const useRavenStore = create<RavenState>((set, get) => ({
   setPrefersSpeed: (prefersSpeed) => {
     const profile = get().deviceProfile;
     const recommendations = profile
-      ? recommender.recommend(profile, get().intents, prefersSpeed)
+      ? recommender.recommend(profile, get().intents, prefersSpeed, get().benchmarks)
       : get().recommendations;
     set({ prefersSpeed, recommendations });
   },
 
-  startMockDownload: async (entry) => {
+  acceptCatalogLicense: (modelId) => {
+    set((state) => ({
+      acceptedLicenses: { ...state.acceptedLicenses, [modelId]: true },
+    }));
+  },
+
+  preflightCatalogDownload: (entry, options) => {
+    const accepted = options?.acceptedLicense ?? Boolean(get().acceptedLicenses[entry.id]);
+    return downloadManager.preflight(entry, {
+      ...options,
+      acceptedLicense: accepted,
+    });
+  },
+
+  startCatalogDownload: async (entry, options) => {
+    const accepted = options?.acceptedLicense ?? Boolean(get().acceptedLicenses[entry.id]);
     const unsub = downloadManager.onProgress(entry.id, (progress) => {
       set((state) => ({
         downloads: { ...state.downloads, [entry.id]: progress },
@@ -503,19 +603,67 @@ export const useRavenStore = create<RavenState>((set, get) => ({
     });
     try {
       await downloadManager.start(entry, {
-        allowMobileData: true,
-        acceptedLicense: true,
+        ...options,
+        acceptedLicense: accepted,
       });
+      const finalProgress = await downloadManager.getProgress(entry.id);
+      if (finalProgress?.status === 'completed') {
+        get().refreshInstalledModels();
+        get().showToast(`${entry.displayName} verified (SHA-256) & ready`);
+      } else if (finalProgress?.status === 'failed' && finalProgress.errorMessage) {
+        get().showToast(finalProgress.errorMessage);
+      }
     } finally {
       unsub();
     }
+  },
+
+  pauseCatalogDownload: async (modelId) => {
+    await downloadManager.pause(modelId);
+    const updated = await downloadManager.getProgress(modelId);
+    if (updated) {
+      set((state) => ({
+        downloads: { ...state.downloads, [modelId]: updated },
+      }));
+    }
+    get().showToast('Download paused (.part saved)');
+  },
+
+  resumeCatalogDownload: async (entry) => {
+    const existing = await downloadManager.getProgress(entry.id);
+    if (existing) {
+      await get().startCatalogDownload(entry, {
+        allowMobileData: true,
+        acceptedLicense: true,
+      });
+      return;
+    }
+    await get().startCatalogDownload(entry, {
+      allowMobileData: true,
+      acceptedLicense: !entry.license.requiresAcceptance || Boolean(get().acceptedLicenses[entry.id]),
+    });
+  },
+
+  cancelCatalogDownload: async (modelId) => {
+    await downloadManager.cancel(modelId);
+    set((state) => {
+      const next = { ...state.downloads };
+      delete next[modelId];
+      return { downloads: next };
+    });
+    get().showToast('Download cancelled & .part deleted');
   },
 
   downloadAndLoadStarterModel: async () => {
     if (get().localLoadStatus === 'downloading' || get().localLoadStatus === 'loading') {
       return;
     }
-    set({ localLoadStatus: 'downloading', localLoadProgress: 0, localError: null });
+    set({
+      localLoadStatus: 'downloading',
+      localLoadProgress: 0,
+      localModelLabel: M1_STARTER_MODEL.displayName,
+      localError: null,
+    });
     try {
       const file = await downloadStarterModel((fraction) => {
         set({ localLoadProgress: fraction });
@@ -608,20 +756,38 @@ export const useRavenStore = create<RavenState>((set, get) => ({
   },
 
   runLocalBenchmark: async () => {
-    if (!get().localEngineReady) return;
+    if (!get().localEngineReady || get().isRunningBench) return;
+    set({ isRunningBench: true, localError: null });
     try {
       const result = await realLocalEngine.runBenchmark({
         totalRamBytes: get().deviceProfile?.totalRamBytes,
         deviceSocModel: get().deviceProfile?.socModel,
         thermalStatus: get().deviceProfile?.thermalStatus,
       });
-      set({ lastBenchmark: result });
-      get().showToast(
-        `Bench: ${result.decodeTokensPerSec} tok/s decode • ${result.promptTokensPerSec} tok/s prompt`
-      );
+      const updatedBenchmarks = [...get().benchmarks, result];
+      const profile = get().deviceProfile;
+      const updatedRecs = profile
+        ? recommender.recommend(profile, get().intents, get().prefersSpeed, updatedBenchmarks)
+        : get().recommendations;
+      set({
+        lastBenchmark: result,
+        benchmarks: updatedBenchmarks,
+        recommendations: updatedRecs,
+        isRunningBench: false,
+      });
+      if (result.decodeTokensPerSec < 3) {
+        get().showToast(
+          `Slow decode (${result.decodeTokensPerSec} tok/s < 3 tok/s) — fit adjusted toward Faster model`
+        );
+      } else {
+        get().showToast(
+          `Bench: ${result.decodeTokensPerSec} tok/s decode • ${result.promptTokensPerSec} tok/s prompt`
+        );
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      set({ localError: message });
+      set({ localError: message, isRunningBench: false });
+      get().showToast(message);
     }
   },
 
@@ -701,7 +867,7 @@ export const useRavenStore = create<RavenState>((set, get) => ({
       let acc = '';
       for await (const token of activeEngine.generate({
         modelId: activeModelId,
-        maxTokens: 256,
+        maxTokens: get().maxOutputTokens,
         messages: [
           {
             role: 'system',
@@ -791,6 +957,39 @@ export const useRavenStore = create<RavenState>((set, get) => ({
 
   toggleOriginalTurns: () => set((s) => ({ showOriginalTurns: !s.showOriginalTurns })),
   toggleLocalFirst: () => set((s) => ({ localFirst: !s.localFirst })),
+  setMaxOutputTokens: (maxOutputTokens) => set({ maxOutputTokens }),
+
+  setSelectedCloudModel: (provider, modelId) => {
+    set(
+      provider === 'gemini'
+        ? { selectedGeminiModelId: modelId }
+        : { selectedGroqModelId: modelId }
+    );
+    if (get().activeProvider === provider) {
+      get().setEngineTarget(provider, modelId);
+    }
+  },
+
+  saveProviderApiKey: async (provider, key) => {
+    const trimmed = key.trim();
+    if (!trimmed) {
+      get().showToast('Enter a valid API key first');
+      return;
+    }
+    const storeKey = provider === 'gemini' ? 'raven_byok_gemini' : 'raven_byok_groq';
+    await SecureStore.setItemAsync(storeKey, trimmed);
+    set(provider === 'gemini' ? { hasGeminiKey: true } : { hasGroqKey: true });
+    get().showToast(
+      `${provider === 'gemini' ? 'Gemini' : 'Groq'} key saved in Android Keystore (used in M6)`
+    );
+  },
+
+  clearProviderApiKey: async (provider) => {
+    const storeKey = provider === 'gemini' ? 'raven_byok_gemini' : 'raven_byok_groq';
+    await SecureStore.deleteItemAsync(storeKey);
+    set(provider === 'gemini' ? { hasGeminiKey: false } : { hasGroqKey: false });
+    get().showToast(`${provider === 'gemini' ? 'Gemini' : 'Groq'} API key cleared`);
+  },
 
   toggleMcpServer: (index) =>
     set((s) => ({

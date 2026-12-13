@@ -232,10 +232,21 @@ describe('@raven/engine-local LocalEngine', () => {
       thermalStatus: 'none'
     });
 
+    expect(ctx.bench).toHaveBeenCalledWith(128, 64, 1, 1);
     expect(result.modelId).toBe('qwen-0.5b');
     expect(result.promptTokensPerSec).toBe(64);
     expect(result.decodeTokensPerSec).toBe(10);
     expect(result.nCtx).toBe(2048);
+  });
+
+  it('throws a clear error instead of crashing if bench returns empty object', async () => {
+    const ctx = createFakeContext({
+      bench: jest.fn(async () => ({}) as Awaited<ReturnType<LlamaContextHandle['bench']>>)
+    });
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'qwen-0.5b', modelPath: '/models/qwen.gguf', nCtx: 2048 });
+
+    await expect(engine.runBenchmark()).rejects.toThrow(/invalid timing metrics/);
   });
 
   it('handles undefined tool_calls on NativeCompletionResult without throwing', async () => {

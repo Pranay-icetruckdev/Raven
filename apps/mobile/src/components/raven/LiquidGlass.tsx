@@ -26,11 +26,17 @@ interface GlassCapsuleProps {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   tintColor?: string;
+  borderRadius?: number;
 }
 
-export function GlassCapsule({ children, style, tintColor }: GlassCapsuleProps) {
+export function GlassCapsule({
+  children,
+  style,
+  tintColor,
+  borderRadius = 9999,
+}: GlassCapsuleProps) {
   return (
-    <View style={[styles.capsuleOuter, RavenShadows.float, style]}>
+    <View style={[styles.capsuleOuter, { borderRadius }, RavenShadows.float, style]}>
       <BlurView
         intensity={Platform.OS === 'android' ? 28 : 40}
         tint="dark"
@@ -44,7 +50,7 @@ export function GlassCapsule({ children, style, tintColor }: GlassCapsuleProps) 
           { backgroundColor: tintColor ?? RavenColors.glassFill },
         ]}
       />
-      <View pointerEvents="none" style={styles.rimHighlight} />
+      <View pointerEvents="none" style={[styles.rimHighlight, { borderRadius }]} />
       {children}
     </View>
   );

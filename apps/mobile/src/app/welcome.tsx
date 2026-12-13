@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -11,6 +11,7 @@ import { useRavenStore } from '@/store/useRavenStore';
 export default function WelcomeScreen() {
   const router = useRouter();
   const showToast = useRavenStore((s) => s.showToast);
+  const completeOnboarding = useRavenStore((s) => s.completeOnboarding);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -41,7 +42,14 @@ export default function WelcomeScreen() {
             router.push('/goals');
           }}
         />
-        <Text style={styles.footnote}>Offline core requires no account</Text>
+        <Text style={styles.footnote}>Offline core requires no account • Made by Pranay</Text>
+        <Pressable
+          onPress={() => {
+            void completeOnboarding().then(() => router.replace('/'));
+          }}
+          hitSlop={8}>
+          <Text style={styles.skipLink}>Skip to chat</Text>
+        </Pressable>
       </Animated.View>
     </SafeAreaView>
   );
@@ -91,6 +99,12 @@ const styles = StyleSheet.create({
   footnote: {
     fontSize: 12,
     color: RavenColors.textMuted,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  skipLink: {
+    fontSize: 12.5,
+    color: RavenColors.crimsonText,
     textAlign: 'center',
     marginTop: 2,
   },

@@ -11,9 +11,17 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeInUp } from 'react-native-reanimated';
+import Animated, {
+  FadeInUp,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
 import {
@@ -27,38 +35,13 @@ import { WorkspaceTopBar } from '@/components/raven/WorkspaceTopBar';
 import { RavenColors, RavenMonoStyle } from '@/constants/ravenTheme';
 import { M1_STARTER_MODEL } from '@/services/m1LocalModel';
 import { useRavenStore, type UiChatMessage } from '@/store/useRavenStore';
+import { parseInlineSpans, splitMessageSegments } from '@/utils/formatMessage';
 
 const STARTER_PROMPTS = [
   'Explain Red-Black Tree rotations in C++',
   'Summarize my attached PDF into 3 bullet points',
   'Extract equations from a whiteboard photo via OCR',
 ];
-
-function splitMessageSegments(content: string): Array<{ type: 'text' | 'code'; body: string }> {
-  const regex = /```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
-  const parts: Array<{ type: 'text' | 'code'; body: string }> = [];
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(content)) !== null) {
-    if (match.index > lastIdx) {
-      const textChunk = content.slice(lastIdx, match.index).trim();
-      if (textChunk) parts.push({ type: 'text', body: textChunk });
-    }
-    parts.push({ type: 'code', body: (match[1] ?? '').trimEnd() });
-    lastIdx = regex.lastIndex;
-  }
-
-  if (lastIdx < content.length) {
-    const tail = content.slice(lastIdx).trim();
-    if (tail) parts.push({ type: 'text', body: tail });
-  }
-
-  if (parts.length === 0) {
-    parts.push({ type: 'text', body: content });
-  }
-  return parts;
-}
 
 export default function ChatScreen() {
   const router = useRouter();
@@ -106,6 +89,7 @@ export default function ChatScreen() {
     pickAndLoadLocalModel,
     sendMessage,
     stopGenerating,
+    showToast,
   } = useRavenStore();
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
@@ -117,9 +101,9 @@ export default function ChatScreen() {
       : localEngineReady
         ? `${localModelLabel ?? activeModelId} • On-device`
         : localLoadStatus === 'downloading'
-          ? `Downloading Qwen 0.5B • ${Math.round(localLoadProgress * 100)}%`
+          ? `Downloading ${localModelLabel ?? M1_STARTER_MODEL.displayName} • ${Math.round(localLoadProgress * 100)}%`
           : localLoadStatus === 'loading'
-            ? `Loading GGUF • ${Math.round(localLoadProgress * 100)}%`
+            ? `Loading ${localModelLabel ?? 'GGUF'} • ${Math.round(localLoadProgress * 100)}%`
             : 'Mock Fallback • Load GGUF in Models';
 
   const handleSend = () => {
@@ -159,8 +143,8 @@ export default function ChatScreen() {
                 <View style={styles.runtimeRow}>
                   <Text style={[styles.runtimeText, RavenMonoStyle]}>
                     {localLoadStatus === 'downloading'
-                      ? `Downloading ${M1_STARTER_MODEL.fileName} (${Math.round(localLoadProgress * 100)}%)`
-                      : `Loading GGUF into RAM (${Math.round(localLoadProgress * 100)}%)`}
+                      ? `Downloading ${localModelLabel ?? M1_STARTER_MODEL.fileName} (${Math.round(localLoadProgress * 100)}%)`
+                      : `Loading ${localModelLabel ?? 'GGUF'} into RAM (${Math.round(localLoadProgress * 100)}%)`}
                   </Text>
                   {localLoadStatus === 'downloading' ? (
                     <Pressable onPress={cancelStarterModelDownload}>
@@ -228,6 +212,7 @@ export default function ChatScreen() {
                 </Pressable>
               ))}
             </View>
+            <Text style={styles.craftedWatermark}>Raven Beta • Made by Pranay</Text>
           </ScrollView>
         ) : (
           <FlatList
@@ -240,8 +225,24 @@ export default function ChatScreen() {
               styles.threadContent,
               { paddingBottom: 16 },
             ]}
-            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
-            renderItem={({ item }) => <MessageBubble item={item} />}
+            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: !isGenerating })}
+            renderItem={({ item, index }) => {
+              const isStreamingMessage =
+                isGenerating &&
+                item.role === 'assistant' &&
+                index === activeChat.messages.length - 1;
+              return (
+                <MessageBubble
+                  item={item}
+                  isStreaming={isStreamingMessage}
+                  onCopyText={(copiedText, label) => {
+                    void Clipboard.setStringAsync(copiedText).then(() => {
+                      showToast(label);
+                    });
+                  }}
+                />
+              );
+            }}
             ListFooterComponent={
               showHybridBanner && !activeChat.isCloud ? (
                 <View style={styles.hybridBanner}>
@@ -267,10 +268,10 @@ export default function ChatScreen() {
           style={[
             styles.dockAnchor,
             {
-              paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12) + 8,
+              paddingBottom: keyboardVisible ? 6 : Math.max(insets.bottom, 10) + 4,
             },
           ]}>
-          <GlassCapsule style={styles.composerDock}>
+          <GlassCapsule borderRadius={26} style={styles.composerDock}>
             <GlassIconButton
               size={36}
               onPress={() => router.push('/models')}
@@ -283,9 +284,11 @@ export default function ChatScreen() {
               onChangeText={setDraft}
               placeholder="Message Raven..."
               placeholderTextColor={RavenColors.textMuted}
+              multiline
+              scrollEnabled
+              submitBehavior="newline"
+              textAlignVertical="center"
               style={styles.composerInput}
-              onSubmitEditing={handleSend}
-              returnKeyType="send"
             />
 
             {isGenerating ? (
@@ -306,13 +309,195 @@ export default function ChatScreen() {
               </GlassIconButton>
             )}
           </GlassCapsule>
+          <Text style={styles.disclaimerText}>AI can make mistakes.</Text>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-function MessageBubble({ item }: { item: UiChatMessage }) {
+function ThinkingIndicator({ label }: { label: string }) {
+  const pulse = useSharedValue(0.35);
+
+  useEffect(() => {
+    pulse.value = withRepeat(
+      withSequence(withTiming(1, { duration: 650 }), withTiming(0.35, { duration: 650 })),
+      -1,
+      false
+    );
+  }, [pulse]);
+
+  const dotStyle = useAnimatedStyle(() => ({
+    opacity: pulse.value,
+    transform: [{ scale: 0.85 + pulse.value * 0.25 }],
+  }));
+
+  return (
+    <View style={styles.thinkingRow}>
+      <Animated.View style={[styles.thinkingDot, dotStyle]} />
+      <Text style={[styles.thinkingText, RavenMonoStyle]}>{label}</Text>
+    </View>
+  );
+}
+
+function CodeBlockCard({
+  lang,
+  body,
+  onCopy,
+}: {
+  lang: string;
+  body: string;
+  onCopy: (text: string, label: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    onCopy(body, 'Code copied to clipboard');
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <View style={styles.codeBox}>
+      <View style={styles.codeHeader}>
+        <Text style={[styles.codeLang, RavenMonoStyle]}>{lang}</Text>
+        <Pressable
+          onPress={handleCopy}
+          hitSlop={8}
+          accessibilityLabel="Copy code block"
+          style={({ pressed }) => [
+            styles.copyBtn,
+            copied && styles.copyBtnActive,
+            pressed && { opacity: 0.7 },
+          ]}>
+          <Text style={[styles.copyBtnText, copied && styles.copyBtnTextActive, RavenMonoStyle]}>
+            {copied ? 'Copied ✓' : 'Copy'}
+          </Text>
+        </Pressable>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text selectable style={[styles.codeText, RavenMonoStyle]}>
+          {body}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function FormulaCard({
+  body,
+  onCopy,
+}: {
+  body: string;
+  onCopy: (text: string, label: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    onCopy(body, 'Formula copied');
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <View style={styles.formulaBox}>
+      <View style={styles.codeHeader}>
+        <Text style={[styles.formulaLabel, RavenMonoStyle]}>formula</Text>
+        <Pressable
+          onPress={handleCopy}
+          hitSlop={8}
+          accessibilityLabel="Copy formula"
+          style={({ pressed }) => [
+            styles.copyBtn,
+            copied && styles.copyBtnActive,
+            pressed && { opacity: 0.7 },
+          ]}>
+          <Text style={[styles.copyBtnText, copied && styles.copyBtnTextActive, RavenMonoStyle]}>
+            {copied ? 'Copied ✓' : 'Copy'}
+          </Text>
+        </Pressable>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text selectable style={[styles.formulaText, RavenMonoStyle]}>
+          {body}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function RichTextBlock({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <View style={styles.proseBlock}>
+      {lines.map((rawLine, idx) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          return <View key={idx} style={styles.proseSpacer} />;
+        }
+
+        const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+        const bulletMatch = trimmed.match(/^(?:[-*•])\s+(.+)$/);
+        const contentLine = headingMatch
+          ? headingMatch[2] ?? trimmed
+          : bulletMatch
+            ? bulletMatch[1] ?? trimmed
+            : rawLine;
+        const spans = parseInlineSpans(contentLine);
+
+        return (
+          <View key={idx} style={bulletMatch ? styles.bulletRow : undefined}>
+            {bulletMatch ? <Text style={styles.bulletGlyph}>•</Text> : null}
+            <Text
+              selectable
+              style={[
+                styles.assistantText,
+                bulletMatch && styles.flex1,
+                headingMatch && styles.headingText,
+              ]}>
+              {spans.map((span, sIdx) => {
+                if (span.kind === 'bold') {
+                  return (
+                    <Text key={sIdx} style={styles.boldText}>
+                      {span.text}
+                    </Text>
+                  );
+                }
+                if (span.kind === 'code') {
+                  return (
+                    <Text key={sIdx} style={[styles.inlineCode, RavenMonoStyle]}>
+                      {` ${span.text} `}
+                    </Text>
+                  );
+                }
+                if (span.kind === 'math') {
+                  return (
+                    <Text key={sIdx} style={[styles.inlineMath, RavenMonoStyle]}>
+                      {span.text}
+                    </Text>
+                  );
+                }
+                return span.text;
+              })}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function MessageBubble({
+  item,
+  isStreaming,
+  onCopyText,
+}: {
+  item: UiChatMessage;
+  isStreaming: boolean;
+  onCopyText: (text: string, label: string) => void;
+}) {
+  const [copiedReply, setCopiedReply] = useState(false);
+
   if (item.role === 'user') {
     return (
       <Animated.View entering={FadeInUp.duration(220)} style={styles.userBubble}>
@@ -325,13 +510,15 @@ function MessageBubble({ item }: { item: UiChatMessage }) {
   const provenanceLabel = isCloud
     ? `Cloud • ${item.badge.provider}`
     : 'On-device';
-  const segments = splitMessageSegments(item.content || '...');
+  const segments = item.content ? splitMessageSegments(item.content) : [];
+  const waitingFirstToken = isStreaming && !item.content;
 
   return (
     <Animated.View entering={FadeInUp.duration(220)} style={styles.assistantWrap}>
       <View style={styles.pillRow}>
         <MattePill label={provenanceLabel} crimson={isCloud} />
         {item.retrievalNote ? <MattePill label={item.retrievalNote} /> : null}
+        {isStreaming && item.content ? <MattePill label="Streaming…" mono /> : null}
       </View>
 
       {item.ocrNotice ? (
@@ -346,15 +533,28 @@ function MessageBubble({ item }: { item: UiChatMessage }) {
         </View>
       ) : null}
 
+      {waitingFirstToken ? (
+        <ThinkingIndicator
+          label={isCloud ? 'Working via cloud...' : 'Thinking on device...'}
+        />
+      ) : null}
+
       {segments.map((seg, idx) =>
         seg.type === 'code' ? (
-          <View key={idx} style={styles.codeBox}>
-            <Text style={[styles.codeText, RavenMonoStyle]}>{seg.body}</Text>
-          </View>
+          <CodeBlockCard
+            key={`${item.id}_code_${idx}`}
+            lang={seg.lang}
+            body={seg.body}
+            onCopy={onCopyText}
+          />
+        ) : seg.type === 'formula' ? (
+          <FormulaCard
+            key={`${item.id}_formula_${idx}`}
+            body={seg.body}
+            onCopy={onCopyText}
+          />
         ) : (
-          <Text key={idx} selectable style={styles.assistantText}>
-            {seg.body}
-          </Text>
+          <RichTextBlock key={`${item.id}_txt_${idx}`} text={seg.body} />
         )
       )}
 
@@ -362,12 +562,31 @@ function MessageBubble({ item }: { item: UiChatMessage }) {
         <Text style={styles.privacyNote}>{item.badge.privacyNote}</Text>
       ) : null}
 
-      {item.tokensPerSec || item.completionTokens ? (
-        <Text style={[styles.telemetryText, RavenMonoStyle]}>
-          {item.tokensPerSec ? `${item.tokensPerSec} tok/s` : ''}
-          {item.tokensPerSec && item.completionTokens ? ' • ' : ''}
-          {item.completionTokens ? `${item.completionTokens} tokens` : ''}
-        </Text>
+      {(item.tokensPerSec || item.completionTokens || (!isStreaming && item.content)) ? (
+        <View style={styles.footerMetaRow}>
+          {item.tokensPerSec || item.completionTokens ? (
+            <Text style={[styles.telemetryText, RavenMonoStyle]}>
+              {item.tokensPerSec ? `${item.tokensPerSec} tok/s` : ''}
+              {item.tokensPerSec && item.completionTokens ? ' • ' : ''}
+              {item.completionTokens ? `${item.completionTokens} tokens` : ''}
+            </Text>
+          ) : (
+            <View />
+          )}
+          {!isStreaming && item.content ? (
+            <Pressable
+              onPress={() => {
+                onCopyText(item.content, 'Response copied');
+                setCopiedReply(true);
+                setTimeout(() => setCopiedReply(false), 1800);
+              }}
+              hitSlop={8}>
+              <Text style={[styles.copyLink, RavenMonoStyle]}>
+                {copiedReply ? 'Copied ✓' : 'Copy'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
     </Animated.View>
   );
@@ -520,22 +739,147 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: RavenColors.borderHairline,
     borderRadius: 12,
-    padding: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    paddingTop: 8,
     marginTop: 2,
+    gap: 8,
+  },
+  codeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: RavenColors.borderHairline,
+    paddingBottom: 6,
+  },
+  codeLang: {
+    fontSize: 11,
+    color: RavenColors.textMuted,
+    textTransform: 'lowercase',
+  },
+  copyBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: RavenColors.bgSurface,
+    borderWidth: 1,
+    borderColor: RavenColors.borderHairline,
+  },
+  copyBtnActive: {
+    borderColor: RavenColors.crimsonBorder,
+    backgroundColor: RavenColors.glassCrimsonFill,
+  },
+  copyBtnText: {
+    fontSize: 11,
+    color: RavenColors.textSecondary,
+  },
+  copyBtnTextActive: {
+    color: RavenColors.crimsonText,
   },
   codeText: {
     fontSize: 12,
     lineHeight: 18,
     color: '#E4E4E7',
   },
+  formulaBox: {
+    backgroundColor: '#121218',
+    borderWidth: 1,
+    borderColor: RavenColors.borderStrong,
+    borderLeftWidth: 3,
+    borderLeftColor: RavenColors.crimson,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    paddingTop: 8,
+    marginTop: 2,
+    gap: 8,
+  },
+  formulaLabel: {
+    fontSize: 11,
+    color: RavenColors.crimsonText,
+  },
+  formulaText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: RavenColors.textPrimary,
+  },
+  proseBlock: {
+    gap: 4,
+  },
+  proseSpacer: {
+    height: 4,
+  },
+  bulletRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingLeft: 4,
+  },
+  bulletGlyph: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: RavenColors.crimsonText,
+  },
+  headingText: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: RavenColors.textPrimary,
+    marginTop: 4,
+  },
+  boldText: {
+    fontWeight: '600',
+    color: RavenColors.textPrimary,
+  },
+  inlineCode: {
+    backgroundColor: RavenColors.bgSurface,
+    color: '#E4E4E7',
+    fontSize: 12.5,
+  },
+  inlineMath: {
+    color: RavenColors.crimsonPillText,
+    fontSize: 13,
+  },
+  craftedWatermark: {
+    fontSize: 11,
+    color: RavenColors.textMuted,
+    marginTop: 8,
+    letterSpacing: 0.2,
+    opacity: 0.75,
+  },
+  thinkingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
+  thinkingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: RavenColors.crimson,
+  },
+  thinkingText: {
+    fontSize: 12,
+    color: RavenColors.textSecondary,
+  },
   privacyNote: {
     fontSize: 11.5,
     color: RavenColors.textMuted,
   },
+  footerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
   telemetryText: {
     fontSize: 11.5,
     color: RavenColors.textMuted,
-    marginTop: 2,
+  },
+  copyLink: {
+    fontSize: 11.5,
+    color: RavenColors.textSecondary,
   },
   hybridBanner: {
     backgroundColor: RavenColors.bgCard,
@@ -560,22 +904,33 @@ const styles = StyleSheet.create({
   },
   dockAnchor: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 6,
+    gap: 5,
   },
   composerDock: {
     paddingVertical: 6,
     paddingLeft: 8,
     paddingRight: 8,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 8,
   },
   composerInput: {
     flex: 1,
     fontSize: 14.5,
+    lineHeight: 20,
     color: RavenColors.textPrimary,
-    paddingVertical: 6,
+    minHeight: 24,
+    maxHeight: 120,
+    paddingTop: 7,
+    paddingBottom: 7,
     paddingHorizontal: 4,
+  },
+  disclaimerText: {
+    fontSize: 10.5,
+    color: RavenColors.textMuted,
+    textAlign: 'center',
+    opacity: 0.85,
   },
   plusText: {
     fontSize: 18,

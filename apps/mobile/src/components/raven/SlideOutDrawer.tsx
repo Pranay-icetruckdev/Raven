@@ -233,6 +233,7 @@ export function SlideOutDrawer() {
               {deviceProfile ? formatGb(deviceProfile.totalRamBytes) : '4.0 GB'} RAM •{' '}
               {formatGb(budgetBytes)} budget
             </Text>
+            <Text style={styles.watermarkSub}>Raven Beta • Made by Pranay</Text>
           </View>
           <Pressable onPress={() => navigateTo('/welcome')}>
             <Text style={styles.signInLink}>Welcome</Text>
@@ -515,6 +516,12 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: RavenColors.textMuted,
     marginTop: 2,
+  },
+  watermarkSub: {
+    fontSize: 10,
+    color: RavenColors.textMuted,
+    marginTop: 3,
+    letterSpacing: 0.2,
   },
   signInLink: {
     fontSize: 12.5,

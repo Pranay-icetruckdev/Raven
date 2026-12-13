@@ -1,0 +1,9 @@
+expo.modules.ravendevice.raven-device-pngs-0 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\generated\res\pngs\release
+expo.modules.ravendevice.raven-device-updated_navigation_xml-1 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\generated\updated_navigation_xml\release
+expo.modules.ravendevice.raven-device-mergeReleaseResources-2 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+expo.modules.ravendevice.raven-device-mergeReleaseResources-3 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+expo.modules.ravendevice.raven-device-release-4 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\intermediates\merged_res\release\mergeReleaseResources
+expo.modules.ravendevice.raven-device-release-5 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\build\intermediates\packaged_res\release\packageReleaseResources
+expo.modules.ravendevice.raven-device-main-6 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\src\main\res
+expo.modules.ravendevice.raven-device-release-7 C:\Users\Pranay\Documents\My projects\Raven\packages\device\android\src\release\res
+gradleHome-0 C:\Users\Pranay\.gradle

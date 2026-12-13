@@ -23,12 +23,17 @@ function formatGb(bytes: number): string {
 
 export default function GoalsScreen() {
   const router = useRouter();
-  const { intents, prefersSpeed, deviceProfile, deviceLabel, toggleIntent, setPrefersSpeed } =
-    useRavenStore();
+  const {
+    intents,
+    prefersSpeed,
+    deviceProfile,
+    deviceLabel,
+    safeMemoryBudgetBytes,
+    toggleIntent,
+    setPrefersSpeed,
+  } = useRavenStore();
 
-  const budgetBytes = deviceProfile
-    ? Math.min(0.45 * deviceProfile.totalRamBytes, 0.8 * deviceProfile.availRamBytes)
-    : 1.8 * 1024 * 1024 * 1024;
+  const budgetBytes = safeMemoryBudgetBytes;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -94,8 +99,11 @@ export default function GoalsScreen() {
           <View style={styles.scanCard}>
             <Text style={styles.scanEyebrow}>SILENT DEVICE SCAN COMPLETE</Text>
             <Text style={[styles.scanMeta, RavenMonoStyle]}>
-              {deviceProfile ? formatGb(deviceProfile.totalRamBytes) : '4.0 GB'} RAM •{' '}
-              {formatGb(budgetBytes)} budget • {deviceLabel} •{' '}
+              {deviceProfile ? formatGb(deviceProfile.totalRamBytes) : '4.0 GB'} RAM (
+              {deviceProfile ? formatGb(deviceProfile.availRamBytes) : '2.3 GB'} free) •{' '}
+              {formatGb(budgetBytes)} budget • {deviceLabel}
+              {deviceProfile?.socModel ? ` (${deviceProfile.socModel})` : ''} •{' '}
+              {deviceProfile?.hasVulkan ? 'Vulkan' : 'CPU'} •{' '}
               {deviceProfile?.abi[0] ?? 'arm64-v8a'}
             </Text>
           </View>

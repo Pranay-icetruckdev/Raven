@@ -2,10 +2,19 @@
   "name": "@raven/downloads",
   "version": "0.1.0",
   "private": true,
-  "description": "Resumable Hugging Face background download manager (Owner: A2)",
+  "description": "Resumable Hugging Face download manager with preflight and SHA-256 verification (Owner: A2)",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@raven/catalog": "workspace:*",
+    "@raven/contracts": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "echo \"@raven/downloads: pending A2 implementation\"",
-    "test": "echo \"@raven/downloads: pending A2 implementation\""
+    "lint": "eslint src",
+    "test": "jest --passWithNoTests"
   }
 }

@@ -1,7 +1,9 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import type { CatalogEntry } from '@raven/contracts';
 
 import {
   AnimatedProgressBar,
@@ -22,20 +24,26 @@ function formatBytes(bytes: number): string {
 
 export default function ModelsScreen() {
   const router = useRouter();
+  const [licenseModalEntry, setLicenseModalEntry] = useState<CatalogEntry | null>(null);
   const {
     freeStorageBytes,
     totalStorageBytes,
+    deviceProfile,
+    catalog,
     installedGgufs,
-    recommendations,
+    downloads,
+    acceptedLicenses,
     localEngineReady,
     localLoadStatus,
     localLoadProgress,
     localModelLabel,
     localError,
     activeModelId,
+    isRunningBench,
     lastBenchmark,
     starterInstalled,
     refreshInstalledModels,
+    refreshDeviceProfile,
     downloadAndLoadStarterModel,
     cancelStarterModelDownload,
     loadInstalledStarterModel,
@@ -44,8 +52,81 @@ export default function ModelsScreen() {
     unloadLocalModel,
     removeLocalModel,
     runLocalBenchmark,
+    acceptCatalogLicense,
+    preflightCatalogDownload,
+    startCatalogDownload,
+    pauseCatalogDownload,
+    resumeCatalogDownload,
+    cancelCatalogDownload,
     showToast,
   } = useRavenStore();
+
+  const memoryCeilingBytes = deviceProfile
+    ? Math.min(0.45 * deviceProfile.totalRamBytes, 0.8 * deviceProfile.availRamBytes)
+    : 1.8 * 1024 * 1024 * 1024;
+
+  const confirmAndStartDownload = async (
+    entry: CatalogEntry,
+    acceptedOverride?: boolean
+  ) => {
+    const preflight = await preflightCatalogDownload(entry, {
+      acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+      allowMobileData: false,
+    });
+
+    if (preflight.blockingReason === 'insufficient_storage') {
+      const reqMb = Math.ceil(preflight.requiredBytes / (1024 * 1024));
+      const freeMb = Math.floor(preflight.freeBytes / (1024 * 1024));
+      Alert.alert(
+        'Not Enough Free Storage',
+        `${entry.displayName} needs ${reqMb} MB free (including 1.2x headroom). This device has ${freeMb} MB available.`
+      );
+      return;
+    }
+
+    if (preflight.blockingReason === 'missing_license_acceptance') {
+      setLicenseModalEntry(entry);
+      return;
+    }
+
+    if (!preflight.ok) {
+      showToast('Model is incompatible with this device API level');
+      return;
+    }
+
+    const hasMobileWarning = preflight.warnings.includes('mobile_data_over_200mb');
+    const hasBatteryWarning = preflight.warnings.includes('battery_saver_or_low_battery');
+
+    if (hasMobileWarning || hasBatteryWarning) {
+      const notes: string[] = [];
+      if (hasMobileWarning) {
+        notes.push(
+          `You are on cellular data and ${entry.displayName} is ${formatBytes(entry.sizeBytes)}.`
+        );
+      }
+      if (hasBatteryWarning) {
+        notes.push('Battery saver or low battery is active.');
+      }
+      Alert.alert('Download Confirmation', notes.join(' '), [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Download Anyway',
+          onPress: () => {
+            void startCatalogDownload(entry, {
+              allowMobileData: true,
+              acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+            });
+          },
+        },
+      ]);
+      return;
+    }
+
+    void startCatalogDownload(entry, {
+      allowMobileData: true,
+      acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+    });
+  };
 
   const usedModelBytes = installedGgufs.reduce((sum, m) => sum + m.sizeBytes, 0);
   const freeFrac =
@@ -61,7 +142,8 @@ export default function ModelsScreen() {
         rightAccessibilityLabel="Refresh installed models"
         onRightPress={() => {
           refreshInstalledModels();
-          showToast('Local GGUF storage refreshed');
+          void refreshDeviceProfile();
+          showToast('Local GGUF storage & device profile refreshed');
         }}
         rightIcon={
           <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
@@ -103,7 +185,11 @@ export default function ModelsScreen() {
           <Text style={[styles.subMono, RavenMonoStyle]}>
             {localEngineReady
               ? `Active: ${localModelLabel}`
-              : `${M1_STARTER_MODEL.displayName} (~${M1_STARTER_MODEL.approxSizeMb} MB, nCtx ${M1_STARTER_MODEL.nCtx})`}
+              : localLoadStatus === 'loading'
+                ? `Loading: ${localModelLabel ?? 'GGUF model'}...`
+                : localLoadStatus === 'downloading'
+                  ? `Downloading: ${localModelLabel ?? M1_STARTER_MODEL.displayName}...`
+                  : `${M1_STARTER_MODEL.displayName} (~${M1_STARTER_MODEL.approxSizeMb} MB, nCtx ${M1_STARTER_MODEL.nCtx})`}
           </Text>
 
           {localLoadStatus === 'downloading' || localLoadStatus === 'loading' ? (
@@ -130,13 +216,15 @@ export default function ModelsScreen() {
             {localEngineReady ? (
               <>
                 <GlassButton
-                  label="Run Bench"
+                  label={isRunningBench ? 'Running Bench...' : 'Run Bench'}
                   variant="crimson"
+                  disabled={isRunningBench}
                   onPress={() => void runLocalBenchmark()}
                   style={styles.flex1}
                 />
                 <GlassButton
                   label="Unload"
+                  disabled={isRunningBench}
                   onPress={() => void unloadLocalModel()}
                   style={styles.flex1}
                 />
@@ -214,34 +302,173 @@ export default function ModelsScreen() {
           </View>
         </View>
 
-        {/* Curated Catalog Preview */}
+        {/* Curated M2 Catalog & Downloads */}
         <View>
-          <Text style={styles.sectionHeading}>Curated Device-Fit Catalog (M2)</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionHeading}>Curated GGUF Catalog ({catalog.length})</Text>
+            <Pressable onPress={() => router.push('/models-fit')}>
+              <Text style={styles.fitLink}>Fit View ›</Text>
+            </Pressable>
+          </View>
           <View style={styles.group}>
-            {recommendations.map((rec, idx) => (
-              <View
-                key={rec.entry.id}
-                style={[
-                  styles.groupRow,
-                  idx === recommendations.length - 1 && styles.lastRow,
-                ]}>
-                <View style={styles.flex1}>
-                  <Text style={styles.rowTitle}>{rec.entry.displayName}</Text>
-                  <Text style={[styles.subMono, RavenMonoStyle]}>
-                    {formatBytes(rec.entry.sizeBytes)} • ~{rec.estimatedTokensPerSec} tok/s • nCtx{' '}
-                    {rec.recommendedCtx}
-                  </Text>
+            {catalog.map((entry, idx) => {
+              const installed = installedGgufs.find(
+                (m) =>
+                  m.id === entry.id ||
+                  m.fileName.toLowerCase() === entry.file.toLowerCase()
+              );
+              const isActive =
+                Boolean(installed) &&
+                localEngineReady &&
+                activeModelId === installed?.id;
+              const dl = downloads[entry.id];
+              const isDownloading = dl?.status === 'downloading' || dl?.status === 'preflight';
+              const isVerifying = dl?.status === 'verifying' || dl?.status === 'installing';
+              const isPaused = dl?.status === 'paused';
+              const estTotalMem = entry.sizeBytes + entry.kvBytesPerToken * 2048 + 220 * 1024 * 1024;
+              const fitsSafeBudget = estTotalMem <= memoryCeilingBytes;
+
+              return (
+                <View
+                  key={entry.id}
+                  style={[
+                    styles.catalogItem,
+                    idx === catalog.length - 1 && styles.lastRow,
+                  ]}>
+                  <View style={styles.rowBetween}>
+                    <View style={styles.flex1}>
+                      <View style={styles.rowGap}>
+                        <Text style={styles.rowTitle}>{entry.displayName}</Text>
+                        <MattePill
+                          label={fitsSafeBudget ? 'Fits RAM' : 'Heavy'}
+                          crimson={fitsSafeBudget}
+                          mono
+                        />
+                      </View>
+                      <Text style={[styles.subMono, RavenMonoStyle]}>
+                        {formatBytes(entry.sizeBytes)} • {entry.paramsB}B {entry.quant} •{' '}
+                        {entry.license.requiresAcceptance ? `${entry.license.name}` : entry.license.name}
+                      </Text>
+                      <Text style={styles.tagsLine}>{entry.tags.join(' • ')}</Text>
+                    </View>
+
+                    {installed ? (
+                      isActive ? (
+                        <MattePill label="Active" crimson />
+                      ) : (
+                        <MattePill
+                          label="Load"
+                          crimson
+                          onPress={() => void loadLocalModelRecord(installed)}
+                        />
+                      )
+                    ) : isDownloading || isVerifying ? (
+                      <View style={styles.rowGap}>
+                        {isDownloading ? (
+                          <MattePill
+                            label="Pause"
+                            onPress={() => void pauseCatalogDownload(entry.id)}
+                          />
+                        ) : null}
+                        <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
+                          <Text style={styles.deleteBtn}>✕</Text>
+                        </Pressable>
+                      </View>
+                    ) : isPaused ? (
+                      <View style={styles.rowGap}>
+                        <MattePill
+                          label="Resume"
+                          crimson
+                          onPress={() => void resumeCatalogDownload(entry)}
+                        />
+                        <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
+                          <Text style={styles.deleteBtn}>✕</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <MattePill
+                        label="Download"
+                        crimson={fitsSafeBudget}
+                        onPress={() => void confirmAndStartDownload(entry)}
+                      />
+                    )}
+                  </View>
+
+                  {isDownloading || isVerifying || isPaused ? (
+                    <View style={styles.dlProgressWrap}>
+                      <Text style={[styles.subMono, RavenMonoStyle]}>
+                        {isVerifying
+                          ? 'Verifying SHA-256 & installing...'
+                          : isPaused
+                            ? `Paused at ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(entry.sizeBytes)}`
+                            : `${Math.round((dl?.progress ?? 0) * 100)}% • ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(entry.sizeBytes)}${
+                                dl?.speedBytesPerSec
+                                  ? ` • ${(dl.speedBytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
+                                  : ''
+                              }`}
+                      </Text>
+                      <AnimatedProgressBar progress={dl?.progress ?? 0} />
+                    </View>
+                  ) : null}
+
+                  {dl?.status === 'failed' && dl.errorMessage ? (
+                    <Text style={styles.errorText}>{dl.errorMessage}</Text>
+                  ) : null}
                 </View>
-                <MattePill
-                  label="Fit View"
-                  crimson
-                  onPress={() => router.push('/models-fit')}
-                />
-              </View>
-            ))}
+              );
+            })}
           </View>
         </View>
       </ScrollView>
+
+      {/* Model License Acceptance Modal */}
+      <Modal
+        visible={Boolean(licenseModalEntry)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLicenseModalEntry(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.cardHeading}>Model License Required</Text>
+            <Text style={styles.secText}>
+              {licenseModalEntry?.displayName} is governed by{' '}
+              {licenseModalEntry?.license.name}. Review and accept the license before downloading.
+            </Text>
+            {licenseModalEntry?.license.url ? (
+              <Pressable
+                onPress={() => {
+                  if (licenseModalEntry?.license.url) {
+                    void Linking.openURL(licenseModalEntry.license.url);
+                  }
+                }}>
+                <Text style={[styles.licenseLink, RavenMonoStyle]}>
+                  {licenseModalEntry.license.url} ↗
+                </Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.btnGrid}>
+              <GlassButton
+                label="Cancel"
+                onPress={() => setLicenseModalEntry(null)}
+                style={styles.flex1}
+              />
+              <GlassButton
+                label="Accept & Download"
+                variant="crimson"
+                onPress={() => {
+                  const target = licenseModalEntry;
+                  setLicenseModalEntry(null);
+                  if (target) {
+                    acceptCatalogLicense(target.id);
+                    void confirmAndStartDownload(target, true);
+                  }
+                }}
+                style={styles.flex1}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -344,5 +571,50 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: RavenColors.textMuted,
     paddingHorizontal: 6,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  fitLink: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: RavenColors.crimsonText,
+  },
+  catalogItem: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: RavenColors.borderHairline,
+  },
+  tagsLine: {
+    fontSize: 11,
+    color: RavenColors.textMuted,
+    marginTop: 2,
+  },
+  dlProgressWrap: {
+    gap: 6,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    backgroundColor: RavenColors.bgCard,
+    borderWidth: 1,
+    borderColor: RavenColors.borderStrong,
+    borderRadius: 20,
+    padding: 20,
+    gap: 12,
+  },
+  licenseLink: {
+    fontSize: 11.5,
+    color: RavenColors.crimsonText,
+    textDecorationLine: 'underline',
   },
 });

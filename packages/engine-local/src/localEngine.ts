@@ -223,7 +223,7 @@ export class LocalEngine implements ChatEngine {
 
     const params: CompletionParams = {
       messages: toLlamaMessages(req.messages, this._capabilities.vision),
-      n_predict: req.maxTokens ?? 512,
+      n_predict: req.maxTokens ?? 1024,
       temperature: req.temperature ?? 0.7,
       top_p: req.topP ?? 0.9,
       ...(req.jsonSchema
@@ -326,7 +326,14 @@ export class LocalEngine implements ChatEngine {
     const pp = options.promptTokens ?? 128;
     const tg = options.genTokens ?? 64;
 
-    const bench = await ctx.bench(pp, tg, 0, 1);
+    const bench = await ctx.bench(pp, tg, 1, 1);
+    const speedPp = Number(bench?.speedPp);
+    const speedTg = Number(bench?.speedTg);
+    if (!Number.isFinite(speedPp) || !Number.isFinite(speedTg)) {
+      throw new Error(
+        'Benchmark failed: llama.rn returned invalid timing metrics. Ensure no completion is running.'
+      );
+    }
 
     return {
       id: `bench_${Date.now()}`,
@@ -334,8 +341,8 @@ export class LocalEngine implements ChatEngine {
       deviceSocModel: options.deviceSocModel,
       totalRamBytes: options.totalRamBytes ?? 0,
       nCtx: this._capabilities.maxCtx,
-      promptTokensPerSec: Number(bench.speedPp.toFixed(2)),
-      decodeTokensPerSec: Number(bench.speedTg.toFixed(2)),
+      promptTokensPerSec: Number(speedPp.toFixed(2)),
+      decodeTokensPerSec: Number(speedTg.toFixed(2)),
       peakRamBytes: options.peakRamBytes ?? ctx.model.size,
       thermalStatus: options.thermalStatus ?? 'unknown',
       measuredAt: Date.now()
