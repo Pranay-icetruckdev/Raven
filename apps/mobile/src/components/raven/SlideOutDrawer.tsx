@@ -41,12 +41,15 @@ export function SlideOutDrawer() {
     drawerSearch,
     chats,
     activeChatId,
+    activeContextStats,
+    activeMaxCtx,
     localModelLabel,
     deviceProfile,
     closeDrawer,
     setDrawerSearch,
     createNewChat,
     selectChat,
+    deleteChat,
   } = useRavenStore();
 
   const progress = useSharedValue(drawerOpen ? 1 : 0);
@@ -164,7 +167,11 @@ export function SlideOutDrawer() {
           />
           <DrawerNavItem
             label="Context"
-            badge="2k ctx"
+            badge={
+              activeContextStats
+                ? `${activeContextStats.usedTokens}/${activeContextStats.budgetTokens}`
+                : `${activeMaxCtx} ctx`
+            }
             active={pathname === '/context'}
             onPress={() => navigateTo('/context')}
           />
@@ -202,6 +209,7 @@ export function SlideOutDrawer() {
                     selectChat(chat.id);
                     openChatRoute();
                   }}
+                  onDelete={() => void deleteChat(chat.id)}
                 />
               ))}
             </View>
@@ -219,6 +227,7 @@ export function SlideOutDrawer() {
                     selectChat(chat.id);
                     openChatRoute();
                   }}
+                  onDelete={() => void deleteChat(chat.id)}
                 />
               ))}
             </View>
@@ -278,6 +287,7 @@ function RecentChatRow({
   chat,
   active,
   onPress,
+  onDelete,
 }: {
   chat: {
     id: string;
@@ -288,6 +298,7 @@ function RecentChatRow({
   };
   active: boolean;
   onPress: () => void;
+  onDelete: () => void;
 }) {
   return (
     <Pressable
@@ -297,20 +308,29 @@ function RecentChatRow({
         active && styles.recentItemActive,
         pressed && { opacity: 0.8 },
       ]}>
-      <Text numberOfLines={1} style={styles.recentTitle}>
-        {chat.title}
-      </Text>
-      <View style={styles.recentMetaRow}>
-        <Text
-          style={[
-            styles.recentMeta,
-            { color: chat.isCloud ? RavenColors.crimsonText : RavenColors.textSecondary },
-          ]}>
-          {chat.badge}
+      <View style={styles.recentMain}>
+        <Text numberOfLines={1} style={styles.recentTitle}>
+          {chat.title}
         </Text>
-        <Text style={styles.recentMeta}>•</Text>
-        <Text style={styles.recentMeta}>{chat.time}</Text>
+        <View style={styles.recentMetaRow}>
+          <Text
+            style={[
+              styles.recentMeta,
+              { color: chat.isCloud ? RavenColors.crimsonText : RavenColors.textSecondary },
+            ]}>
+            {chat.badge}
+          </Text>
+          <Text style={styles.recentMeta}>•</Text>
+          <Text style={styles.recentMeta}>{chat.time}</Text>
+        </View>
       </View>
+      <Pressable
+        onPress={onDelete}
+        hitSlop={8}
+        accessibilityLabel={`Delete ${chat.title}`}
+        style={({ pressed }) => [styles.recentDeleteBtn, pressed && { opacity: 0.65 }]}>
+        <Text style={styles.recentDeleteText}>✕</Text>
+      </Pressable>
     </Pressable>
   );
 }
@@ -477,7 +497,22 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'transparent',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  recentMain: {
+    flex: 1,
     gap: 3,
+  },
+  recentDeleteBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  recentDeleteText: {
+    fontSize: 12,
+    color: RavenColors.textMuted,
   },
   recentItemActive: {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',

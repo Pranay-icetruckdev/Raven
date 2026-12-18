@@ -18,6 +18,54 @@ export interface LocalGgufRecord {
   fileName: string;
   uri: string;
   sizeBytes: number;
+  mmprojUri?: string;
+  mmprojFileName?: string;
+}
+
+export function isMmprojFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.endsWith('.gguf') &&
+    (lower.startsWith('mmproj') ||
+      lower.endsWith('.mmproj.gguf') ||
+      lower.endsWith('-mmproj.gguf') ||
+      lower.endsWith('_mmproj.gguf'))
+  );
+}
+
+export function getPairedMmprojFileName(modelFileName: string): string {
+  const base = modelFileName.replace(/\.gguf$/i, '');
+  return `${base}.mmproj.gguf`;
+}
+
+export function resolveMmprojForModel(
+  modelFileName: string,
+  catalogMmprojFile?: string,
+  persistedMmprojUri?: string
+): { uri: string; fileName: string } | undefined {
+  try {
+    const dir = ensureModelsDir();
+    const deterministicName = getPairedMmprojFileName(modelFileName);
+    const deterministicFile = new File(dir, deterministicName);
+    if (deterministicFile.exists && deterministicFile.size > 1024) {
+      return { uri: deterministicFile.uri, fileName: deterministicFile.name };
+    }
+    if (catalogMmprojFile) {
+      const catFile = new File(dir, catalogMmprojFile);
+      if (catFile.exists && catFile.size > 1024) {
+        return { uri: catFile.uri, fileName: catFile.name };
+      }
+    }
+    if (persistedMmprojUri) {
+      const persisted = new File(persistedMmprojUri);
+      if (persisted.exists && persisted.size > 1024) {
+        return { uri: persisted.uri, fileName: persisted.name };
+      }
+    }
+  } catch {
+    // Ignore file probing errors on non-native environments.
+  }
+  return undefined;
 }
 
 const GGUF_MAGIC = [0x47, 0x47, 0x55, 0x46] as const; // "GGUF"
@@ -65,19 +113,34 @@ export function isStarterModelInstalled(): boolean {
   }
 }
 
-export function listInstalledGgufModels(): LocalGgufRecord[] {
+export function listInstalledGgufModels(
+  persistedMmprojByFileOrId?: Record<string, string | undefined>
+): LocalGgufRecord[] {
   try {
     const dir = ensureModelsDir();
     const entries = dir.list();
     const models: LocalGgufRecord[] = [];
     for (const entry of entries) {
-      if (entry instanceof File && entry.name.toLowerCase().endsWith('.gguf') && entry.size > 1024) {
+      if (
+        entry instanceof File &&
+        entry.name.toLowerCase().endsWith('.gguf') &&
+        entry.size > 1024 &&
+        !isMmprojFileName(entry.name)
+      ) {
         const catalogMatch = CURATED_CATALOG.find(
           (c) => c.file.toLowerCase() === entry.name.toLowerCase()
         );
         const isStarter = entry.name === M1_STARTER_MODEL.fileName;
+        const id = catalogMatch ? catalogMatch.id : isStarter ? M1_STARTER_MODEL.id : entry.name;
+        const persistedMmproj =
+          persistedMmprojByFileOrId?.[id] ?? persistedMmprojByFileOrId?.[entry.name];
+        const mmproj = resolveMmprojForModel(
+          entry.name,
+          catalogMatch?.mmproj?.file,
+          persistedMmproj
+        );
         models.push({
-          id: catalogMatch ? catalogMatch.id : isStarter ? M1_STARTER_MODEL.id : entry.name,
+          id,
           displayName: catalogMatch
             ? catalogMatch.displayName
             : isStarter
@@ -85,7 +148,8 @@ export function listInstalledGgufModels(): LocalGgufRecord[] {
               : entry.name.replace(/\.gguf$/i, ''),
           fileName: entry.name,
           uri: entry.uri,
-          sizeBytes: entry.size
+          sizeBytes: entry.size,
+          ...(mmproj ? { mmprojUri: mmproj.uri, mmprojFileName: mmproj.fileName } : {}),
         });
       }
     }
@@ -282,12 +346,81 @@ export async function pickLocalGgufFile(): Promise<LocalGgufRecord | null> {
   }
 }
 
+export async function pickLocalMmprojForModel(
+  modelFileName: string
+): Promise<{ mmprojUri: string; mmprojFileName: string } | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: '*/*',
+    copyToCacheDirectory: true,
+    multiple: false
+  });
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return null;
+  }
+
+  const asset = result.assets[0];
+  const cachedFile = new File(asset.uri);
+  const displayLabel = asset.name || cachedFile.name || 'selected mmproj';
+
+  try {
+    if (!isValidGgufFile(cachedFile)) {
+      const sizeKb = cachedFile.exists ? Math.round(cachedFile.size / 1024) : 0;
+      throw new Error(
+        `Selected projector "${displayLabel}" (${sizeKb} KB) is not a valid GGUF file (missing GGUF header).`
+      );
+    }
+
+    const dir = ensureModelsDir();
+    const destName = getPairedMmprojFileName(modelFileName);
+    const destFile = new File(dir, destName);
+    if (destFile.exists) {
+      destFile.delete();
+    }
+
+    try {
+      await LegacyFS.moveAsync({ from: cachedFile.uri, to: destFile.uri });
+    } catch {
+      await LegacyFS.copyAsync({ from: cachedFile.uri, to: destFile.uri });
+    }
+
+    const installedFile = new File(dir, destName);
+    if (!isValidGgufFile(installedFile)) {
+      if (installedFile.exists) {
+        installedFile.delete();
+      }
+      throw new Error(`Failed to pair "${displayLabel}" as mmproj.`);
+    }
+
+    return {
+      mmprojUri: installedFile.uri,
+      mmprojFileName: installedFile.name
+    };
+  } finally {
+    try {
+      if (cachedFile.exists) {
+        cachedFile.delete();
+      }
+    } catch {
+      // Ignore cleanup errors on already-moved cache files.
+    }
+  }
+}
+
+export function removePairedMmprojFile(modelFileName: string): void {
+  const dir = ensureModelsDir();
+  const mmprojTarget = new File(dir, getPairedMmprojFileName(modelFileName));
+  if (mmprojTarget.exists) {
+    mmprojTarget.delete();
+  }
+}
+
 export function deleteLocalModelFile(fileName: string): void {
   const dir = ensureModelsDir();
   const target = new File(dir, fileName);
   if (target.exists) {
     target.delete();
   }
+  removePairedMmprojFile(fileName);
 }
 
 export function deleteStarterModel(): void {

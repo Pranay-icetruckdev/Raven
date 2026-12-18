@@ -128,8 +128,8 @@ export function validateCatalogManifest(raw: unknown): CatalogValidationResult {
   }
 
   const errors: string[] = [];
-  if (raw.length < 6 || raw.length > 10) {
-    errors.push(`Catalog must contain 6–10 curated entries (found ${raw.length})`);
+  if (raw.length < 6 || raw.length > 24) {
+    errors.push(`Catalog must contain 6–24 curated entries (found ${raw.length})`);
   }
 
   const seenIds = new Set<string>();

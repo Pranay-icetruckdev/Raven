@@ -32,6 +32,8 @@ export interface DownloadPreflightResult {
 export interface DownloadStartOptions {
   allowMobileData?: boolean;
   acceptedLicense?: boolean;
+  /** When false on a vision entry with mmproj, only the base GGUF is downloaded. */
+  includeMmproj?: boolean;
 }
 
 export type DownloadProgressListener = (progress: DownloadProgress) => void;

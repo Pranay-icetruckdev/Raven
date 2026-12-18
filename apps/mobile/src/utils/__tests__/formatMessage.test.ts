@@ -41,4 +41,26 @@ describe('formatMessage', () => {
     ]);
     expect(prettifyMath('\\sqrt{a^2 + b^2} \\leq c')).toBe('√(a^2 + b^2) ≤ c');
   });
+
+  it('parses Markdown pipe tables with formatted cells and streaming partial rows', () => {
+    const md = [
+      '2. **Parsers vs. Type Systems**',
+      '',
+      '| Feature | Parser | Type System |',
+      '| :--- | :--- | :--- |',
+      '| **Primary Goal** | Syntax (`int`) | Semantics |',
+      '| Focus | Structure | Meaning |',
+    ].join('\n');
+
+    const segments = splitMessageSegments(md);
+    expect(segments.map((s) => s.type)).toEqual(['text', 'table']);
+    expect(segments[1]).toEqual({
+      type: 'table',
+      headers: ['Feature', 'Parser', 'Type System'],
+      rows: [
+        ['**Primary Goal**', 'Syntax (`int`)', 'Semantics'],
+        ['Focus', 'Structure', 'Meaning'],
+      ],
+    });
+  });
 });

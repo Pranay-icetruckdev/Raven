@@ -1,11 +1,32 @@
 export type MessageSegment =
   | { type: 'text'; body: string }
   | { type: 'code'; lang: string; body: string }
-  | { type: 'formula'; body: string };
+  | { type: 'formula'; body: string }
+  | { type: 'table'; headers: string[]; rows: string[][] };
 
 export interface InlineSpan {
   kind: 'plain' | 'bold' | 'code' | 'math';
   text: string;
+}
+
+function splitPipeCells(line: string): string[] {
+  let working = line.trim();
+  if (working.startsWith('|')) working = working.slice(1);
+  if (working.endsWith('|')) working = working.slice(0, -1);
+  return working.split('|').map((c) => c.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') && !trimmed.includes('-')) return false;
+  const cells = splitPipeCells(trimmed);
+  if (cells.length < 2) return false;
+  return cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function isLikelyTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.includes('|') && splitPipeCells(trimmed).length >= 2;
 }
 
 const MATH_SIGNAL_RE =
@@ -58,8 +79,34 @@ function splitFormulaLinesFromText(chunk: string): MessageSegment[] {
     textBuf = [];
   };
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i]!;
     const trimmed = rawLine.trim();
+
+    // Markdown pipe table: header row + separator row (| :--- | :--- |) + 0+ body rows
+    if (
+      i + 1 < lines.length &&
+      isLikelyTableRow(rawLine) &&
+      isTableSeparatorLine(lines[i + 1]!)
+    ) {
+      const headers = splitPipeCells(rawLine);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length) {
+        const candidate = lines[j]!;
+        if (!candidate.trim() || !isLikelyTableRow(candidate)) {
+          break;
+        }
+        const cells = splitPipeCells(candidate);
+        while (cells.length < headers.length) cells.push('');
+        rows.push(cells.slice(0, headers.length));
+        j += 1;
+      }
+      flushText();
+      out.push({ type: 'table', headers, rows });
+      i = j - 1;
+      continue;
+    }
 
     // Closed standalone backtick line containing a formula, e.g. `DFT [f] = ∑[f](k) e^(-2πik/N)`
     const closedBacktick = trimmed.match(/^`([^`]+)`$/);

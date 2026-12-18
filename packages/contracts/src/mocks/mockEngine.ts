@@ -53,6 +53,21 @@ export class MockChatEngine implements ChatEngine {
       `[${this.kind === 'local' ? 'On-device mock' : `Cloud mock (${this.provider})`}] ` +
         `Received: "${promptPreview.slice(0, 80)}". Streaming response from Raven M0 contract mock.`;
 
+    if (req.enableThinking) {
+      const thought = `Breaking down "${promptPreview.slice(0, 48)}" and checking constraints before replying. `;
+      const thoughtChunks = thought.split(/(?<=\s)/);
+      for (const tc of thoughtChunks) {
+        if (this.aborted) {
+          yield { text: '', done: true, finishReason: 'cancelled' };
+          return;
+        }
+        if (this.delayMsPerToken > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.delayMsPerToken));
+        }
+        yield { text: '', reasoningText: tc, done: false };
+      }
+    }
+
     const chunks = responseText.split(/(?<=\s)/);
     let completionTokens = 0;
 

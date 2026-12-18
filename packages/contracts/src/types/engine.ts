@@ -38,12 +38,15 @@ export interface GenRequest {
   maxTokens?: number;
   temperature?: number;
   topP?: number;
+  enableThinking?: boolean;
+  thinkingBudgetTokens?: number;
   tools?: ToolDefinition[];
   jsonSchema?: Record<string, unknown>;
 }
 
 export interface ChatToken {
   text: string;
+  reasoningText?: string;
   done?: boolean;
   toolCalls?: ToolCallRequest[];
   usage?: {

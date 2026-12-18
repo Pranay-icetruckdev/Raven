@@ -2,7 +2,7 @@
   "expo": {
     "name": "Raven",
     "slug": "raven",
-    "version": "0.1.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "raven",
@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.pranay.raven",
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#09090C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -30,6 +31,14 @@
       "expo-secure-store",
       "llama.rn",
       "./plugins/withShortCxxPath",
+      "./plugins/withRavenOcr",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Raven accesses your photo library when you attach an image to a message.",
+          "cameraPermission": "Raven uses the camera when you capture an image to ask about or read text from."
+        }
+      ],
       [
         "expo-splash-screen",
         {

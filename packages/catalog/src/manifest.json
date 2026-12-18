@@ -166,5 +166,161 @@
       "url": "https://opensource.org/licenses/MIT",
       "requiresAcceptance": false
     }
+  },
+  {
+    "id": "smolvlm-500m-instruct-q8_0",
+    "displayName": "SmolVLM 500M Instruct",
+    "family": "smolvlm",
+    "paramsB": 0.5,
+    "hfRepo": "ggml-org/SmolVLM-500M-Instruct-GGUF",
+    "hfRevision": "72e986006ef53e37cdd3f6d4241c90b0f01df376",
+    "file": "SmolVLM-500M-Instruct-Q8_0.gguf",
+    "sha256": "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4",
+    "sizeBytes": 436806912,
+    "quant": "Q8_0",
+    "trainedCtx": 8192,
+    "kvBytesPerToken": 24576,
+    "tags": ["vision", "chat", "study"],
+    "qualityTier": 2,
+    "mmproj": {
+      "file": "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+      "sha256": "d1eb8b6b23979205fdf63703ed10f788131a3f812c7b1f72e0119d5d81295150",
+      "sizeBytes": 108783360
+    },
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "requiresAcceptance": false
+    }
+  },
+  {
+    "id": "qwen3.5-0.8b-q4km",
+    "displayName": "Qwen3.5 0.8B Vision",
+    "family": "qwen",
+    "paramsB": 0.8,
+    "hfRepo": "unsloth/Qwen3.5-0.8B-GGUF",
+    "hfRevision": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+    "file": "Qwen3.5-0.8B-Q4_K_M.gguf",
+    "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+    "sizeBytes": 532517120,
+    "quant": "Q4_K_M",
+    "trainedCtx": 32768,
+    "kvBytesPerToken": 16384,
+    "tags": ["vision", "chat", "study", "summarise"],
+    "qualityTier": 3,
+    "mmproj": {
+      "file": "mmproj-F16.gguf",
+      "sha256": "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
+      "sizeBytes": 204987232
+    },
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "requiresAcceptance": false
+    }
+  },
+  {
+    "id": "qwen2-vl-2b-instruct-q4km",
+    "displayName": "Qwen2-VL 2B Instruct",
+    "family": "qwen",
+    "paramsB": 2.0,
+    "hfRepo": "ggml-org/Qwen2-VL-2B-Instruct-GGUF",
+    "hfRevision": "bb307c036e8a1ed7b663bbd0c35b41c4c9294cfd",
+    "file": "Qwen2-VL-2B-Instruct-Q4_K_M.gguf",
+    "sha256": "5745685d2e607a82a0696c1118e56a2a1ae0901da450fd9cd4f161c6b62867d7",
+    "sizeBytes": 986046944,
+    "quant": "Q4_K_M",
+    "trainedCtx": 32768,
+    "kvBytesPerToken": 28672,
+    "tags": ["vision", "chat", "study", "summarise"],
+    "qualityTier": 4,
+    "mmproj": {
+      "file": "mmproj-Qwen2-VL-2B-Instruct-Q8_0.gguf",
+      "sha256": "a0ad91f00a7a80dcf84d719a61b00ee2e07b71794f4ee2dfa81a254621a8c418",
+      "sizeBytes": 709883360
+    },
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "requiresAcceptance": false
+    }
+  },
+  {
+    "id": "smolvlm-2.2b-instruct-q4km",
+    "displayName": "SmolVLM 2.2B Instruct",
+    "family": "smolvlm",
+    "paramsB": 2.2,
+    "hfRepo": "ggml-org/SmolVLM-Instruct-GGUF",
+    "hfRevision": "e75618fdae83145c487f1b4d8115bb02a5b58ecc",
+    "file": "SmolVLM-Instruct-Q4_K_M.gguf",
+    "sha256": "dc80966bd84789de64115f07888939c03abb1714d431c477dfb405517a554af5",
+    "sizeBytes": 1112242368,
+    "quant": "Q4_K_M",
+    "trainedCtx": 8192,
+    "kvBytesPerToken": 49152,
+    "tags": ["vision", "chat", "study"],
+    "qualityTier": 3,
+    "mmproj": {
+      "file": "mmproj-SmolVLM-Instruct-Q8_0.gguf",
+      "sha256": "86b84aa7babf1ab51a6366d973b9d380354e92c105afaa4f172cc76d044da739",
+      "sizeBytes": 592521344
+    },
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "requiresAcceptance": false
+    }
+  },
+  {
+    "id": "qwen2.5-vl-3b-instruct-q4km",
+    "displayName": "Qwen2.5-VL 3B Instruct",
+    "family": "qwen",
+    "paramsB": 3.0,
+    "hfRepo": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF",
+    "hfRevision": "5037fcf163dd95d1e41d1974465f0898ed108ca2",
+    "file": "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+    "sha256": "d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12",
+    "sizeBytes": 1929901056,
+    "quant": "Q4_K_M",
+    "trainedCtx": 32768,
+    "kvBytesPerToken": 36864,
+    "tags": ["vision", "chat", "study", "summarise"],
+    "qualityTier": 4,
+    "mmproj": {
+      "file": "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
+      "sha256": "980c9b2f78c04e6cff93d277ada09e768394f112d75db3b4e9dea8a69f9fb904",
+      "sizeBytes": 844757728
+    },
+    "license": {
+      "name": "Qwen Research License",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/main/LICENSE",
+      "requiresAcceptance": true
+    }
+  },
+  {
+    "id": "gemma-3-4b-it-q4km",
+    "displayName": "Gemma 3 4B IT",
+    "family": "gemma",
+    "paramsB": 4.0,
+    "hfRepo": "bartowski/google_gemma-3-4b-it-GGUF",
+    "hfRevision": "71506238f970075ca85125cd749c28b1b0eee84e",
+    "file": "google_gemma-3-4b-it-Q4_K_M.gguf",
+    "sha256": "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94",
+    "sizeBytes": 2489758112,
+    "quant": "Q4_K_M",
+    "trainedCtx": 131072,
+    "kvBytesPerToken": 98304,
+    "tags": ["vision", "chat", "study", "writing", "summarise"],
+    "qualityTier": 5,
+    "mmproj": {
+      "file": "mmproj-google_gemma-3-4b-it-f16.gguf",
+      "sha256": "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb",
+      "sizeBytes": 851251104
+    },
+    "license": {
+      "name": "Gemma Terms of Use",
+      "url": "https://ai.google.dev/gemma/terms",
+      "requiresAcceptance": true
+    }
   }
 ]

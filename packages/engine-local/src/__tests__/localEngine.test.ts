@@ -300,4 +300,249 @@ describe('@raven/engine-local LocalEngine', () => {
     expect(tokens.join('')).toBe('Hi');
     expect(finishReason).toBe('stop');
   });
+
+  it('strips split <think> tags when enableThinking is false and separates reasoningText when true', async () => {
+    const completion = jest.fn(async (params: CompletionParams, cb?: (data: TokenData) => void) => {
+      const chunks = ['<thi', 'nk>step 1 ', 'compute</thi', 'nk>\n\nFinal ', 'answer'];
+      for (const token of chunks) {
+        cb?.({ token });
+      }
+      expect(params.enable_thinking).toBeDefined();
+      return {
+        text: '<think>step 1 compute</think>\n\nFinal answer',
+        reasoning_content: '',
+        tool_calls: [],
+        content: 'Final answer',
+        chat_format: 0,
+        tokens_predicted: 5,
+        tokens_evaluated: 4,
+        draft_tokens: 0,
+        draft_tokens_accepted: 0,
+        truncated: false,
+        stopped_eos: true,
+        stopped_word: '',
+        stopped_limit: 0,
+        stopping_word: '',
+        context_full: false,
+        interrupted: false,
+        tokens_cached: 9,
+        timings: {
+          cache_n: 0,
+          prompt_n: 4,
+          prompt_ms: 40,
+          prompt_per_token_ms: 10,
+          prompt_per_second: 100,
+          predicted_n: 5,
+          predicted_ms: 100,
+          predicted_per_token_ms: 20,
+          predicted_per_second: 50
+        }
+      };
+    });
+
+    const ctx = createFakeContext({ completion });
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'qwen3-1.7b', modelPath: '/models/qwen3.gguf' });
+
+    let visibleOff = '';
+    let thoughtOff = '';
+    for await (const tok of engine.generate({
+      messages: [{ role: 'user', content: '2+2?' }],
+      enableThinking: false
+    })) {
+      visibleOff += tok.text;
+      thoughtOff += tok.reasoningText ?? '';
+    }
+    expect(visibleOff).toBe('Final answer');
+    expect(thoughtOff).toBe('');
+
+    let visibleOn = '';
+    let thoughtOn = '';
+    for await (const tok of engine.generate({
+      messages: [{ role: 'user', content: '2+2?' }],
+      enableThinking: true
+    })) {
+      visibleOn += tok.text;
+      thoughtOn += tok.reasoningText ?? '';
+    }
+    expect(visibleOn).toBe('Final answer');
+    expect(thoughtOn).toBe('step 1 compute');
+  });
+
+  it('streams native llama.rn reasoning_content + content deltas without duplication', async () => {
+    const ctx = createFakeContext({
+      completion: jest.fn(async (_params, cb) => {
+        cb?.({ token: 'step', reasoning_content: 'step', content: '' });
+        cb?.({ token: ' 1', reasoning_content: 'step 1', content: '' });
+        cb?.({ token: '42', reasoning_content: 'step 1', content: '42' });
+        return {
+          text: '42',
+          reasoning_content: 'step 1',
+          tool_calls: [],
+          content: '42',
+          chat_format: 0,
+          tokens_predicted: 3,
+          tokens_evaluated: 4,
+          draft_tokens: 0,
+          draft_tokens_accepted: 0,
+          truncated: false,
+          stopped_eos: true,
+          stopped_word: '',
+          stopped_limit: 0,
+          stopping_word: '',
+          context_full: false,
+          interrupted: false,
+          tokens_cached: 7,
+          timings: {
+            cache_n: 0,
+            prompt_n: 4,
+            prompt_ms: 40,
+            prompt_per_token_ms: 10,
+            prompt_per_second: 100,
+            predicted_n: 3,
+            predicted_ms: 60,
+            predicted_per_token_ms: 20,
+            predicted_per_second: 50
+          }
+        };
+      })
+    });
+
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'r1-1.5b', modelPath: '/models/r1.gguf' });
+
+    let visible = '';
+    let thought = '';
+    for await (const tok of engine.generate({
+      messages: [{ role: 'user', content: 'meaning?' }],
+      enableThinking: true
+    })) {
+      visible += tok.text;
+      thought += tok.reasoningText ?? '';
+    }
+    expect(visible).toBe('42');
+    expect(thought).toBe('step 1');
+  });
+
+  it('merges extra system messages into index 0 and retries transient Context is busy errors', async () => {
+    let calls = 0;
+    const completion = jest.fn(async (params: CompletionParams, cb?: (data: TokenData) => void) => {
+      calls += 1;
+      // Strict Jinja check: only index 0 may have role === 'system'
+      const msgs = params.messages ?? [];
+      const nonLeadingSystems = msgs.slice(1).filter((m) => m.role === 'system');
+      expect(nonLeadingSystems).toEqual([]);
+      expect(String(msgs[0]?.content)).toContain('Pinned memory');
+
+      if (calls === 1) {
+        throw new Error('Exception in HostFunction: Context is busy');
+      }
+      cb?.({ token: 'Recovered' });
+      return {
+        text: 'Recovered',
+        reasoning_content: '',
+        tool_calls: [],
+        content: 'Recovered',
+        chat_format: 0,
+        tokens_predicted: 1,
+        tokens_evaluated: 4,
+        draft_tokens: 0,
+        draft_tokens_accepted: 0,
+        truncated: false,
+        stopped_eos: true,
+        stopped_word: '',
+        stopped_limit: 0,
+        stopping_word: '',
+        context_full: false,
+        interrupted: false,
+        tokens_cached: 5,
+        timings: {
+          cache_n: 0,
+          prompt_n: 4,
+          prompt_ms: 20,
+          prompt_per_token_ms: 5,
+          prompt_per_second: 200,
+          predicted_n: 1,
+          predicted_ms: 20,
+          predicted_per_token_ms: 20,
+          predicted_per_second: 50
+        }
+      };
+    });
+
+    const ctx = createFakeContext({ completion });
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'qwen3.5-0.8b', modelPath: '/models/qwen35.gguf' });
+
+    let out = '';
+    for await (const tok of engine.generate({
+      messages: [
+        { role: 'system', content: 'You are Raven.' },
+        { role: 'system', content: 'Pinned memory: Orion' },
+        { role: 'user', content: 'Ping' }
+      ]
+    })) {
+      out += tok.text;
+    }
+
+    expect(calls).toBe(2);
+    expect(out).toBe('Recovered');
+  });
+
+  it('passes a 40% thinking_budget_tokens cap and repeat penalty when enableThinking is true', async () => {
+    const completion = jest.fn(async (params: CompletionParams, cb?: (data: TokenData) => void) => {
+      expect(params.enable_thinking).toBe(true);
+      expect(params.thinking_budget_tokens).toBe(400);
+      expect(params.thinking_budget_message).toContain('final answer');
+      expect(params.penalty_repeat).toBe(1.15);
+      expect(params.temperature).toBe(0.6);
+      cb?.({ token: '42' });
+      return {
+        text: '42',
+        reasoning_content: '',
+        tool_calls: [],
+        content: '42',
+        chat_format: 0,
+        tokens_predicted: 1,
+        tokens_evaluated: 3,
+        draft_tokens: 0,
+        draft_tokens_accepted: 0,
+        truncated: false,
+        stopped_eos: true,
+        stopped_word: '',
+        stopped_limit: 0,
+        stopping_word: '',
+        context_full: false,
+        interrupted: false,
+        tokens_cached: 4,
+        timings: {
+          cache_n: 0,
+          prompt_n: 3,
+          prompt_ms: 15,
+          prompt_per_token_ms: 5,
+          prompt_per_second: 200,
+          predicted_n: 1,
+          predicted_ms: 20,
+          predicted_per_token_ms: 20,
+          predicted_per_second: 50
+        }
+      };
+    });
+
+    const ctx = createFakeContext({ completion });
+    const engine = new LocalEngine({ initLlama: async () => ctx });
+    await engine.load({ modelId: 'qwen3.5-0.8b', modelPath: '/models/qwen35.gguf' });
+
+    let out = '';
+    for await (const tok of engine.generate({
+      messages: [{ role: 'user', content: 'fibonacci' }],
+      maxTokens: 1000,
+      enableThinking: true
+    })) {
+      out += tok.text;
+    }
+
+    expect(out).toBe('42');
+    expect(completion).toHaveBeenCalledTimes(1);
+  });
 });

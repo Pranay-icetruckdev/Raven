@@ -17,6 +17,11 @@ export interface StoredMessage {
   chatId: string;
   role: ChatRole;
   content: string;
+  reasoningContent?: string;
+  thoughtDurationMs?: number;
+  tokensPerSec?: number;
+  completionTokens?: number;
+  retrievalNote?: string;
   images?: ImageAttachment[];
   badge?: MessageBadge;
   retrievedSourceIds?: string[];

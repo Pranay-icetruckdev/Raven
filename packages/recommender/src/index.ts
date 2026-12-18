@@ -35,6 +35,7 @@ export function estimatePriorTokensPerSec(
   profile: DeviceProfile
 ): number {
   const baseByParams = 14 / Math.max(0.45, entry.paramsB);
+  const quantFactor = entry.quant === 'Q8_0' ? 0.58 : 1.0;
   const coreFactor = Math.min(1.25, Math.max(0.65, profile.cpuCores / 8));
   const gpuBonus = profile.hasVulkan ? 1.12 : 1.0;
   const thermalPenalty =
@@ -49,7 +50,7 @@ export function estimatePriorTokensPerSec(
   const lowRamPenalty = profile.isLowRamDevice ? 0.8 : 1.0;
 
   const est =
-    baseByParams * coreFactor * gpuBonus * thermalPenalty * batteryPenalty * lowRamPenalty;
+    baseByParams * quantFactor * coreFactor * gpuBonus * thermalPenalty * batteryPenalty * lowRamPenalty;
   return Number(Math.max(1.5, Math.min(60, est)).toFixed(1));
 }
 

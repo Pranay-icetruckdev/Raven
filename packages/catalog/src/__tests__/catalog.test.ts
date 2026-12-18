@@ -7,14 +7,20 @@ import {
 } from '../index';
 
 describe('@raven/catalog', () => {
-  it('loads 6–10 validated curated Q4_K_M entries spanning 4 GB to 8+ GB tiers', () => {
+  it('loads 14 validated curated entries spanning 4 GB to 8+ GB tiers including 6 vision VLMs', () => {
     const entries = getCuratedCatalog();
-    expect(entries.length).toBeGreaterThanOrEqual(6);
-    expect(entries.length).toBeLessThanOrEqual(10);
+    expect(entries.length).toBe(14);
 
     const validation = validateCatalogManifest(entries);
     expect(validation.valid).toBe(true);
     expect(validation.errors).toEqual([]);
+
+    const visionEntries = entries.filter((e) => e.tags.includes('vision'));
+    expect(visionEntries.length).toBe(6);
+    for (const v of visionEntries) {
+      expect(v.mmproj).toBeDefined();
+      expect(v.mmproj?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    }
 
     const minSizeMb = Math.min(...entries.map((e) => e.sizeBytes)) / (1024 * 1024);
     const maxSizeMb = Math.max(...entries.map((e) => e.sizeBytes)) / (1024 * 1024);
@@ -27,7 +33,7 @@ describe('@raven/catalog', () => {
       expect(entry.hfRevision).toMatch(/^[a-f0-9]{40}$/);
       expect(entry.hfRevision).not.toBe('main');
       expect(entry.sha256).toMatch(/^[a-f0-9]{64}$/);
-      expect(entry.quant).toBe('Q4_K_M');
+      expect(['Q4_K_M', 'Q8_0']).toContain(entry.quant);
 
       const url = buildHfResolveUrl(entry);
       expect(url).toBe(

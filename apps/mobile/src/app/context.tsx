@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,13 +10,43 @@ import { useRavenStore } from '@/store/useRavenStore';
 export default function ContextScreen() {
   const [newFact, setNewFact] = useState('');
   const {
+    chats,
+    activeChatId,
     pinnedMemory,
     showOriginalTurns,
+    activeContextStats,
+    activeChatSummary,
     addPinnedMemory,
     removePinnedMemory,
     toggleOriginalTurns,
+    refreshActiveContext,
+    summariseActiveChatNow,
     showToast,
   } = useRavenStore();
+
+  useEffect(() => {
+    void refreshActiveContext();
+  }, [activeChatId, refreshActiveContext]);
+
+  const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
+  const budgetTokens = activeContextStats?.budgetTokens ?? 1536;
+  const usedTokens = activeContextStats?.usedTokens ?? 0;
+  const pct = (tokens: number) =>
+    `${Math.min(100, Math.max(tokens > 0 ? 3 : 0, Math.round((tokens / Math.max(1, budgetTokens)) * 100)))}%`;
+
+  const layer = activeContextStats?.layerTokens ?? {
+    system: 48,
+    pinned: pinnedMemory.length * 10,
+    summary: activeChatSummary?.tokenCount ?? 0,
+    retrieved: 0,
+    recent: 0,
+    user: 0,
+  };
+
+  const originalTurnsPreview = activeChat?.messages
+    .slice(-6)
+    .map((m) => `${m.role === 'user' ? 'You' : 'Raven'}: "${m.content.slice(0, 120)}${m.content.length > 120 ? '…' : ''}"`)
+    .join('\n\n');
 
   const handleAdd = () => {
     if (!newFact.trim()) return;
@@ -28,30 +58,34 @@ export default function ContextScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <WorkspaceTopBar
         title="Context & Memory"
-        subtitle="q8_0 KV • prefix cached (M4)"
+        subtitle={
+          activeChat ? `q8_0 KV • ${activeChat.title}` : 'q8_0 KV • No active chat'
+        }
         rightAccessibilityLabel="KV cache info"
         onRightPress={() =>
-          showToast('Prefix layers 1 & 2 stay byte-identical for KV cache reuse')
+          showToast('System + Pinned + Summary stay byte-identical at prompt start for KV reuse')
         }
         rightIcon={<Text style={styles.infoIcon}>i</Text>}
       />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Context Budget Meter */}
+        {/* Live Context Budget Meter */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.cardHeading}>Active Context Budget</Text>
-            <Text style={[styles.budgetValue, RavenMonoStyle]}>1,540 / 2,048</Text>
+            <Text style={[styles.budgetValue, RavenMonoStyle]}>
+              {usedTokens.toLocaleString()} / {budgetTokens.toLocaleString()}
+            </Text>
           </View>
           <View style={styles.budgetBar}>
-            <View style={{ width: '10%', backgroundColor: '#52525B' }} />
-            <View style={{ width: '9%', backgroundColor: '#F4F4F6' }} />
-            <View style={{ width: '15%', backgroundColor: '#8A1622' }} />
-            <View style={{ width: '14%', backgroundColor: RavenColors.crimson }} />
-            <View style={{ width: '27%', backgroundColor: RavenColors.crimsonHighlight }} />
+            <View style={{ width: pct(layer.system), backgroundColor: '#52525B' }} />
+            <View style={{ width: pct(layer.pinned), backgroundColor: '#F4F4F6' }} />
+            <View style={{ width: pct(layer.summary), backgroundColor: '#8A1622' }} />
+            <View style={{ width: pct(layer.retrieved), backgroundColor: RavenColors.crimson }} />
+            <View style={{ width: pct(layer.recent + layer.user), backgroundColor: RavenColors.crimsonHighlight }} />
           </View>
           <Text style={styles.legendText}>
-            System • Pinned • Summary • Retrieved • Recent
+            System ({layer.system}) • Pinned ({layer.pinned}) • Summary ({layer.summary}) • Retrieved ({layer.retrieved}) • Recent ({layer.recent + layer.user})
           </Text>
         </View>
 
@@ -60,14 +94,20 @@ export default function ContextScreen() {
           <Text style={styles.sectionHeading}>Pinned Memory (KV Prefix Cached)</Text>
           <View style={styles.card}>
             <View style={styles.memList}>
-              {pinnedMemory.map((item, idx) => (
-                <View key={`${item}_${idx}`} style={styles.memRow}>
-                  <Text style={styles.memText}>{item}</Text>
-                  <Pressable onPress={() => removePinnedMemory(idx)}>
-                    <Text style={styles.deleteBtn}>✕</Text>
-                  </Pressable>
-                </View>
-              ))}
+              {pinnedMemory.length === 0 ? (
+                <Text style={styles.summaryBody}>
+                  No pinned memories yet — add facts or preferences you want carried across every chat.
+                </Text>
+              ) : (
+                pinnedMemory.map((item, idx) => (
+                  <View key={`${item}_${idx}`} style={styles.memRow}>
+                    <Text style={styles.memText}>{item}</Text>
+                    <Pressable onPress={() => removePinnedMemory(idx)}>
+                      <Text style={styles.deleteBtn}>✕</Text>
+                    </Pressable>
+                  </View>
+                ))
+              )}
             </View>
             <View style={styles.addRow}>
               <TextInput
@@ -83,21 +123,29 @@ export default function ContextScreen() {
           </View>
         </View>
 
-        {/* Rolling Summary */}
+        {/* Live Rolling Summary */}
         <View>
           <View style={styles.summaryHeader}>
             <Text style={[styles.sectionHeading, { marginBottom: 0 }]}>Rolling Summary</Text>
-            <Pressable onPress={toggleOriginalTurns}>
-              <Text style={styles.toggleLink}>
-                {showOriginalTurns ? 'Show summary' : 'View original turns'}
-              </Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: 14 }}>
+              <Pressable onPress={() => void summariseActiveChatNow()}>
+                <Text style={styles.toggleLink}>Summarise now</Text>
+              </Pressable>
+              <Pressable onPress={toggleOriginalTurns}>
+                <Text style={styles.toggleLink}>
+                  {showOriginalTurns ? 'Show summary' : 'View original turns'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
           <View style={styles.card}>
             <Text style={styles.summaryBody}>
               {showOriginalTurns
-                ? 'Turn #8: "Implement left-rotation without sentinel nodes." — Turn #9: "Ensure root pointer updates when x->parent is null."'
-                : 'Working through C++20 Red-Black Tree balancing operations and Raven local-first Q4_K_M inference.'}
+                ? originalTurnsPreview || 'No messages in the active chat yet.'
+                : activeChatSummary?.summaryText ||
+                  (activeChat
+                    ? `All ${activeChat.messages.length} turn(s) in "${activeChat.title}" currently fit in context without needing compression yet. Compression triggers automatically after 6+ turns overflow the window.`
+                    : 'Open or send a chat first to inspect its rolling summary.')}
             </Text>
           </View>
         </View>

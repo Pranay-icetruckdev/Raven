@@ -292,4 +292,54 @@ describe('@raven/downloads RavenDownloadManager', () => {
       await server.close();
     }
   });
+
+  it('supports optional companion mmproj download (GGUF only vs GGUF + mmproj vision)', async () => {
+    const modelPayload = Buffer.alloc(24 * 1024, 0x41);
+    const mmprojPayload = Buffer.alloc(12 * 1024, 0x4d);
+    const mmSha = createHash('sha256').update(mmprojPayload).digest('hex');
+
+    const entry = makeEntry(modelPayload, {
+      id: 'vlm-test',
+      file: 'vlm-test-q4km.gguf',
+      tags: ['vision', 'chat'],
+      mmproj: {
+        file: 'mmproj-F16.gguf',
+        sha256: mmSha,
+        sizeBytes: mmprojPayload.length,
+      },
+    });
+
+    const server = http.createServer((req, res) => {
+      const target = (req.url ?? '').includes('mmproj-F16.gguf') ? mmprojPayload : modelPayload;
+      res.writeHead(200, { 'Content-Length': String(target.length) });
+      res.end(target);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const installedHistory: Array<{ filePath: string; mmprojPath?: string }> = [];
+      const mgr = new RavenDownloadManager({
+        storage: createNodeDownloadStorageAdapter(tmpDir),
+        env: makeEnv(),
+        resolveUrl: (_e, fileName) => `http://127.0.0.1:${port}/${fileName}`,
+        onModelInstalled: (installed) => {
+          installedHistory.push({ filePath: installed.filePath, mmprojPath: installed.mmprojPath });
+        },
+      });
+
+      // 1. User selects GGUF only (includeMmproj: false)
+      await mgr.start(entry, { includeMmproj: false });
+      expect(installedHistory[0]?.mmprojPath).toBeUndefined();
+      await expect(fs.access(path.join(tmpDir, 'vlm-test-q4km.mmproj.gguf'))).rejects.toThrow();
+
+      // 2. User later upgrades to GGUF + mmproj (includeMmproj: true) — reuses existing GGUF & installs mmproj
+      await mgr.start(entry, { includeMmproj: true });
+      const expectedMmPath = path.join(tmpDir, 'vlm-test-q4km.mmproj.gguf');
+      expect(installedHistory[1]?.mmprojPath).toBe(expectedMmPath);
+      await expect(fs.access(expectedMmPath)).resolves.toBeUndefined();
+    } finally {
+      server.close();
+    }
+  });
 });

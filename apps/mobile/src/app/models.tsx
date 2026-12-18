@@ -24,6 +24,7 @@ function formatBytes(bytes: number): string {
 
 export default function ModelsScreen() {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<'installed' | 'catalog'>('installed');
   const [licenseModalEntry, setLicenseModalEntry] = useState<CatalogEntry | null>(null);
   const {
     freeStorageBytes,
@@ -33,6 +34,7 @@ export default function ModelsScreen() {
     installedGgufs,
     downloads,
     acceptedLicenses,
+    benchmarks,
     localEngineReady,
     localLoadStatus,
     localLoadProgress,
@@ -49,6 +51,8 @@ export default function ModelsScreen() {
     loadInstalledStarterModel,
     loadLocalModelRecord,
     pickAndLoadLocalModel,
+    pairMmprojToModel,
+    unpairMmprojFromModel,
     unloadLocalModel,
     removeLocalModel,
     runLocalBenchmark,
@@ -72,6 +76,7 @@ export default function ModelsScreen() {
     const preflight = await preflightCatalogDownload(entry, {
       acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
       allowMobileData: false,
+      includeMmproj: false,
     });
 
     if (preflight.blockingReason === 'insufficient_storage') {
@@ -94,38 +99,90 @@ export default function ModelsScreen() {
       return;
     }
 
-    const hasMobileWarning = preflight.warnings.includes('mobile_data_over_200mb');
-    const hasBatteryWarning = preflight.warnings.includes('battery_saver_or_low_battery');
+    const launchDownload = async (includeMmproj: boolean) => {
+      const resolvedPreflight = includeMmproj
+        ? await preflightCatalogDownload(entry, {
+            acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+            allowMobileData: false,
+            includeMmproj: true,
+          })
+        : preflight;
 
-    if (hasMobileWarning || hasBatteryWarning) {
-      const notes: string[] = [];
-      if (hasMobileWarning) {
-        notes.push(
-          `You are on cellular data and ${entry.displayName} is ${formatBytes(entry.sizeBytes)}.`
+      if (resolvedPreflight.blockingReason === 'insufficient_storage') {
+        const reqMb = Math.ceil(resolvedPreflight.requiredBytes / (1024 * 1024));
+        const freeMb = Math.floor(resolvedPreflight.freeBytes / (1024 * 1024));
+        Alert.alert(
+          'Not Enough Storage for Vision mmproj',
+          `${entry.displayName} (.gguf + mmproj) needs ${reqMb} MB free (with 1.2x headroom), only ${freeMb} MB available. You can still install .gguf only.`
         );
+        return;
       }
-      if (hasBatteryWarning) {
-        notes.push('Battery saver or low battery is active.');
-      }
-      Alert.alert('Download Confirmation', notes.join(' '), [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Download Anyway',
-          onPress: () => {
-            void startCatalogDownload(entry, {
-              allowMobileData: true,
-              acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
-            });
+
+      const hasMobileWarning = resolvedPreflight.warnings.includes('mobile_data_over_200mb');
+      const hasBatteryWarning = resolvedPreflight.warnings.includes('battery_saver_or_low_battery');
+      const totalSelectedBytes =
+        entry.sizeBytes + (includeMmproj && entry.mmproj ? entry.mmproj.sizeBytes : 0);
+
+      if (hasMobileWarning || hasBatteryWarning) {
+        const notes: string[] = [];
+        if (hasMobileWarning) {
+          notes.push(
+            `You are on cellular data and this download is ${formatBytes(totalSelectedBytes)}.`
+          );
+        }
+        if (hasBatteryWarning) {
+          notes.push('Battery saver or low battery is active.');
+        }
+        Alert.alert('Download Confirmation', notes.join(' '), [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Download Anyway',
+            onPress: () => {
+              void startCatalogDownload(entry, {
+                allowMobileData: true,
+                acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+                includeMmproj,
+              });
+            },
           },
-        },
-      ]);
+        ]);
+        return;
+      }
+
+      void startCatalogDownload(entry, {
+        allowMobileData: true,
+        acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
+        includeMmproj,
+      });
+    };
+
+    if (entry.mmproj) {
+      const baseMb = formatBytes(entry.sizeBytes);
+      const bothMb = formatBytes(entry.sizeBytes + entry.mmproj.sizeBytes);
+      const mmprojMb = formatBytes(entry.mmproj.sizeBytes);
+      Alert.alert(
+        `Install ${entry.displayName}`,
+        `This vision model pairs a ${baseMb} .gguf model with a ${mmprojMb} mmproj projector for image understanding.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: `.gguf only (${baseMb})`,
+            onPress: () => {
+              void launchDownload(false);
+            },
+          },
+          {
+            text: `.gguf + mmproj (${bothMb})`,
+            onPress: () => {
+              void launchDownload(true);
+            },
+          },
+        ]
+      );
       return;
     }
 
-    void startCatalogDownload(entry, {
-      allowMobileData: true,
-      acceptedLicense: acceptedOverride ?? Boolean(acceptedLicenses[entry.id]),
-    });
+    void launchDownload(false);
   };
 
   const usedModelBytes = installedGgufs.reduce((sum, m) => sum + m.sizeBytes, 0);
@@ -159,38 +216,24 @@ export default function ModelsScreen() {
       />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Storage Bar */}
+        {/* Active Local Engine Status */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.secText}>Internal App Storage</Text>
-            <Text style={[styles.monoText, RavenMonoStyle]}>
-              {formatBytes(usedModelBytes)} models / {formatBytes(freeStorageBytes)} free
+            <Text style={styles.cardHeading}>
+              {localEngineReady
+                ? `Active: ${localModelLabel ?? activeModelId}`
+                : localLoadStatus === 'loading'
+                  ? `Loading: ${localModelLabel ?? 'GGUF model'}`
+                  : localLoadStatus === 'downloading'
+                    ? `Downloading: ${localModelLabel ?? M1_STARTER_MODEL.displayName}`
+                    : 'Local Engine (Idle)'}
             </Text>
-          </View>
-          <View style={styles.barSpacer}>
-            <AnimatedProgressBar progress={freeFrac} />
-          </View>
-        </View>
-
-        {/* Active M1 Runtime */}
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardHeading}>Local Engine (`llama.rn`)</Text>
             <MattePill
               label={localEngineReady ? 'Loaded' : localLoadStatus}
               crimson={localEngineReady}
               mono
             />
           </View>
-          <Text style={[styles.subMono, RavenMonoStyle]}>
-            {localEngineReady
-              ? `Active: ${localModelLabel}`
-              : localLoadStatus === 'loading'
-                ? `Loading: ${localModelLabel ?? 'GGUF model'}...`
-                : localLoadStatus === 'downloading'
-                  ? `Downloading: ${localModelLabel ?? M1_STARTER_MODEL.displayName}...`
-                  : `${M1_STARTER_MODEL.displayName} (~${M1_STARTER_MODEL.approxSizeMb} MB, nCtx ${M1_STARTER_MODEL.nCtx})`}
-          </Text>
 
           {localLoadStatus === 'downloading' || localLoadStatus === 'loading' ? (
             <View style={styles.barSpacer}>
@@ -201,7 +244,14 @@ export default function ModelsScreen() {
               </Text>
               <AnimatedProgressBar progress={localLoadProgress} />
             </View>
-          ) : null}
+          ) : (
+            <View style={styles.barSpacer}>
+              <Text style={[styles.subMono, RavenMonoStyle]}>
+                {formatBytes(usedModelBytes)} models • {formatBytes(freeStorageBytes)} free
+              </Text>
+              <AnimatedProgressBar progress={freeFrac} />
+            </View>
+          )}
 
           {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
 
@@ -212,213 +262,272 @@ export default function ModelsScreen() {
             </Text>
           ) : null}
 
-          <View style={styles.btnGrid}>
-            {localEngineReady ? (
-              <>
-                <GlassButton
-                  label={isRunningBench ? 'Running Bench...' : 'Run Bench'}
-                  variant="crimson"
-                  disabled={isRunningBench}
-                  onPress={() => void runLocalBenchmark()}
-                  style={styles.flex1}
-                />
-                <GlassButton
-                  label="Unload"
-                  disabled={isRunningBench}
-                  onPress={() => void unloadLocalModel()}
-                  style={styles.flex1}
-                />
-              </>
-            ) : localLoadStatus === 'downloading' ? (
+          {localEngineReady ? (
+            <View style={styles.btnGrid}>
               <GlassButton
-                label="Cancel Download"
-                onPress={cancelStarterModelDownload}
-                style={styles.flex1}
-              />
-            ) : (
-              <GlassButton
-                label={starterInstalled ? 'Load Qwen 0.5B' : 'Download Qwen 0.5B'}
+                label={isRunningBench ? 'Running Bench...' : 'Run Bench'}
                 variant="crimson"
-                onPress={() =>
-                  void (starterInstalled
-                    ? loadInstalledStarterModel()
-                    : downloadAndLoadStarterModel())
-                }
+                disabled={isRunningBench}
+                onPress={() => void runLocalBenchmark()}
                 style={styles.flex1}
               />
-            )}
-          </View>
-
-          <GlassButton
-            label="Import local .gguf from device"
-            onPress={() => void pickAndLoadLocalModel()}
-          />
+              <GlassButton
+                label="Unload"
+                disabled={isRunningBench}
+                onPress={() => void unloadLocalModel()}
+                style={styles.flex1}
+              />
+            </View>
+          ) : localLoadStatus === 'downloading' ? (
+            <GlassButton
+              label="Cancel Download"
+              onPress={cancelStarterModelDownload}
+            />
+          ) : null}
         </View>
 
-        {/* Installed Local Models */}
-        <View>
-          <Text style={styles.sectionHeading}>Installed Local Models</Text>
-          <View style={styles.group}>
-            {installedGgufs.length === 0 ? (
-              <View style={styles.groupRow}>
-                <Text style={styles.secText}>
-                  No GGUF models in app storage yet. Download Qwen 0.5B or import a .gguf file.
-                </Text>
-              </View>
-            ) : (
-              installedGgufs.map((m, idx) => {
-                const isActive = localEngineReady && activeModelId === m.id;
-                return (
-                  <View
-                    key={m.fileName}
-                    style={[
-                      styles.groupRow,
-                      idx === installedGgufs.length - 1 && styles.lastRow,
-                    ]}>
-                    <View style={styles.flex1}>
-                      <View style={styles.rowGap}>
-                        <Text style={styles.rowTitle}>{m.displayName}</Text>
-                        {isActive ? <MattePill label="Active" crimson /> : null}
-                      </View>
-                      <Text style={[styles.subMono, RavenMonoStyle]}>
-                        {formatBytes(m.sizeBytes)} • {m.fileName}
-                      </Text>
-                    </View>
-                    <View style={styles.rowGap}>
-                      {!isActive ? (
-                        <MattePill
-                          label="Use"
-                          onPress={() => void loadLocalModelRecord(m)}
-                        />
-                      ) : null}
-                      <Pressable onPress={() => void removeLocalModel(m)}>
-                        <Text style={styles.deleteBtn}>✕</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })
-            )}
-          </View>
+        {/* Segmented Installed vs Catalog Switcher */}
+        <View style={styles.segmentWrap}>
+          <Pressable
+            onPress={() => setActiveTab('installed')}
+            style={[styles.segmentBtn, activeTab === 'installed' && styles.segmentBtnActive]}>
+            <Text
+              style={[
+                styles.segmentText,
+                activeTab === 'installed' && styles.segmentTextActive,
+              ]}>
+              Installed ({installedGgufs.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setActiveTab('catalog')}
+            style={[styles.segmentBtn, activeTab === 'catalog' && styles.segmentBtnActive]}>
+            <Text
+              style={[
+                styles.segmentText,
+                activeTab === 'catalog' && styles.segmentTextActive,
+              ]}>
+              Catalog ({catalog.length})
+            </Text>
+          </Pressable>
         </View>
 
-        {/* Curated M2 Catalog & Downloads */}
-        <View>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeading}>Curated GGUF Catalog ({catalog.length})</Text>
-            <Pressable onPress={() => router.push('/models-fit')}>
-              <Text style={styles.fitLink}>Fit View ›</Text>
-            </Pressable>
-          </View>
-          <View style={styles.group}>
-            {catalog.map((entry, idx) => {
-              const installed = installedGgufs.find(
-                (m) =>
-                  m.id === entry.id ||
-                  m.fileName.toLowerCase() === entry.file.toLowerCase()
-              );
-              const isActive =
-                Boolean(installed) &&
-                localEngineReady &&
-                activeModelId === installed?.id;
-              const dl = downloads[entry.id];
-              const isDownloading = dl?.status === 'downloading' || dl?.status === 'preflight';
-              const isVerifying = dl?.status === 'verifying' || dl?.status === 'installing';
-              const isPaused = dl?.status === 'paused';
-              const estTotalMem = entry.sizeBytes + entry.kvBytesPerToken * 2048 + 220 * 1024 * 1024;
-              const fitsSafeBudget = estTotalMem <= memoryCeilingBytes;
-
-              return (
-                <View
-                  key={entry.id}
-                  style={[
-                    styles.catalogItem,
-                    idx === catalog.length - 1 && styles.lastRow,
-                  ]}>
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flex1}>
-                      <View style={styles.rowGap}>
-                        <Text style={styles.rowTitle}>{entry.displayName}</Text>
-                        <MattePill
-                          label={fitsSafeBudget ? 'Fits RAM' : 'Heavy'}
-                          crimson={fitsSafeBudget}
-                          mono
-                        />
+        {activeTab === 'installed' ? (
+          <View style={styles.tabSection}>
+            <View style={styles.group}>
+              {installedGgufs.length === 0 ? (
+                <View style={styles.emptyInstalled}>
+                  <Text style={styles.secText}>
+                    No GGUF models in app storage yet. Download the starter model or import a .gguf file.
+                  </Text>
+                  <GlassButton
+                    label={starterInstalled ? 'Load Qwen 0.5B' : 'Download Starter Qwen 0.5B'}
+                    variant="crimson"
+                    onPress={() =>
+                      void (starterInstalled
+                        ? loadInstalledStarterModel()
+                        : downloadAndLoadStarterModel())
+                    }
+                  />
+                </View>
+              ) : (
+                installedGgufs.map((m, idx) => {
+                  const isActive = localEngineReady && activeModelId === m.id;
+                  const isLoadingThis = localLoadStatus === 'loading' && activeModelId === m.id;
+                  const modelBench = [...benchmarks]
+                    .reverse()
+                    .find((b) => b.modelId === m.id);
+                  return (
+                    <View
+                      key={m.fileName}
+                      style={[
+                        styles.groupRow,
+                        idx === installedGgufs.length - 1 && styles.lastRow,
+                      ]}>
+                      <View style={styles.flex1}>
+                        <View style={styles.rowGap}>
+                          <Text numberOfLines={1} style={styles.rowTitle}>
+                            {m.displayName}
+                          </Text>
+                          {isActive ? <MattePill label="Active" crimson /> : null}
+                          {m.mmprojUri ? <MattePill label="Vision" crimson /> : null}
+                        </View>
+                        <Text style={[styles.subMono, RavenMonoStyle]}>
+                          {formatBytes(m.sizeBytes)}
+                          {modelBench
+                            ? ` • ${modelBench.decodeTokensPerSec} tok/s bench`
+                            : ` • ${m.fileName}`}
+                          {m.mmprojUri ? ' • mmproj paired' : ''}
+                        </Text>
                       </View>
-                      <Text style={[styles.subMono, RavenMonoStyle]}>
-                        {formatBytes(entry.sizeBytes)} • {entry.paramsB}B {entry.quant} •{' '}
-                        {entry.license.requiresAcceptance ? `${entry.license.name}` : entry.license.name}
-                      </Text>
-                      <Text style={styles.tagsLine}>{entry.tags.join(' • ')}</Text>
-                    </View>
-
-                    {installed ? (
-                      isActive ? (
-                        <MattePill label="Active" crimson />
-                      ) : (
-                        <MattePill
-                          label="Load"
-                          crimson
-                          onPress={() => void loadLocalModelRecord(installed)}
-                        />
-                      )
-                    ) : isDownloading || isVerifying ? (
                       <View style={styles.rowGap}>
-                        {isDownloading ? (
+                        <MattePill
+                          label={m.mmprojUri ? 'Unpair mmproj' : '+ mmproj'}
+                          onPress={() =>
+                            void (m.mmprojUri
+                              ? unpairMmprojFromModel(m)
+                              : pairMmprojToModel(m))
+                          }
+                        />
+                        {!isActive ? (
                           <MattePill
-                            label="Pause"
-                            onPress={() => void pauseCatalogDownload(entry.id)}
+                            label={isLoadingThis ? 'Loading...' : 'Use'}
+                            onPress={() => void loadLocalModelRecord(m)}
                           />
                         ) : null}
-                        <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
+                        <Pressable onPress={() => void removeLocalModel(m)} hitSlop={8}>
                           <Text style={styles.deleteBtn}>✕</Text>
                         </Pressable>
                       </View>
-                    ) : isPaused ? (
-                      <View style={styles.rowGap}>
-                        <MattePill
-                          label="Resume"
-                          crimson
-                          onPress={() => void resumeCatalogDownload(entry)}
-                        />
-                        <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
-                          <Text style={styles.deleteBtn}>✕</Text>
-                        </Pressable>
-                      </View>
-                    ) : (
-                      <MattePill
-                        label="Download"
-                        crimson={fitsSafeBudget}
-                        onPress={() => void confirmAndStartDownload(entry)}
-                      />
-                    )}
-                  </View>
-
-                  {isDownloading || isVerifying || isPaused ? (
-                    <View style={styles.dlProgressWrap}>
-                      <Text style={[styles.subMono, RavenMonoStyle]}>
-                        {isVerifying
-                          ? 'Verifying SHA-256 & installing...'
-                          : isPaused
-                            ? `Paused at ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(entry.sizeBytes)}`
-                            : `${Math.round((dl?.progress ?? 0) * 100)}% • ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(entry.sizeBytes)}${
-                                dl?.speedBytesPerSec
-                                  ? ` • ${(dl.speedBytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
-                                  : ''
-                              }`}
-                      </Text>
-                      <AnimatedProgressBar progress={dl?.progress ?? 0} />
                     </View>
-                  ) : null}
+                  );
+                })
+              )}
+            </View>
 
-                  {dl?.status === 'failed' && dl.errorMessage ? (
-                    <Text style={styles.errorText}>{dl.errorMessage}</Text>
-                  ) : null}
-                </View>
-              );
-            })}
+            <GlassButton
+              label="Import local .gguf from phone"
+              onPress={() => void pickAndLoadLocalModel()}
+            />
           </View>
-        </View>
+        ) : (
+          <View>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeading}>Curated Device-Fit Catalog</Text>
+              <Pressable onPress={() => router.push('/models-fit')}>
+                <Text style={styles.fitLink}>Fit View ›</Text>
+              </Pressable>
+            </View>
+            <View style={styles.group}>
+              {catalog.map((entry, idx) => {
+                const installed = installedGgufs.find(
+                  (m) =>
+                    m.id === entry.id ||
+                    m.fileName.toLowerCase() === entry.file.toLowerCase()
+                );
+                const isActive =
+                  Boolean(installed) &&
+                  localEngineReady &&
+                  activeModelId === installed?.id;
+                const dl = downloads[entry.id];
+                const isDownloading = dl?.status === 'downloading' || dl?.status === 'preflight';
+                const isVerifying = dl?.status === 'verifying' || dl?.status === 'installing';
+                const isPaused = dl?.status === 'paused';
+                const estTotalMem = entry.sizeBytes + entry.kvBytesPerToken * 2048 + 220 * 1024 * 1024;
+                const fitsSafeBudget = estTotalMem <= memoryCeilingBytes;
+
+                const isVision = entry.tags.includes('vision');
+                const dlTotal = dl?.totalBytes && dl.totalBytes > 0 ? dl.totalBytes : entry.sizeBytes;
+                return (
+                  <View
+                    key={entry.id}
+                    style={[
+                      styles.catalogItem,
+                      idx === catalog.length - 1 && styles.lastRow,
+                    ]}>
+                    <View style={styles.rowBetween}>
+                      <View style={styles.flex1}>
+                        <View style={styles.rowGap}>
+                          <Text style={styles.rowTitle}>{entry.displayName}</Text>
+                          {isVision ? <MattePill label="Vision" crimson /> : null}
+                          <MattePill
+                            label={fitsSafeBudget ? 'Fits RAM' : 'Heavy'}
+                            crimson={fitsSafeBudget && !isVision}
+                            mono
+                          />
+                        </View>
+                        <Text style={[styles.subMono, RavenMonoStyle]}>
+                          {formatBytes(entry.sizeBytes)}
+                          {entry.mmproj ? ` (+ ${formatBytes(entry.mmproj.sizeBytes)} mmproj)` : ''}{' '}
+                          • {entry.paramsB}B {entry.quant} • {entry.license.name}
+                        </Text>
+                        <Text style={styles.tagsLine}>{entry.tags.join(' • ')}</Text>
+                      </View>
+
+                      {installed ? (
+                        <View style={styles.rowGap}>
+                          {entry.mmproj && !installed.mmprojUri && !isDownloading && !isVerifying ? (
+                            <MattePill
+                              label="+ mmproj"
+                              onPress={() =>
+                                void startCatalogDownload(entry, {
+                                  allowMobileData: true,
+                                  acceptedLicense: true,
+                                  includeMmproj: true,
+                                })
+                              }
+                            />
+                          ) : null}
+                          {isActive ? (
+                            <MattePill label="Active" crimson />
+                          ) : (
+                            <MattePill
+                              label="Load"
+                              crimson
+                              onPress={() => void loadLocalModelRecord(installed)}
+                            />
+                          )}
+                        </View>
+                      ) : isDownloading || isVerifying ? (
+                        <View style={styles.rowGap}>
+                          {isDownloading ? (
+                            <MattePill
+                              label="Pause"
+                              onPress={() => void pauseCatalogDownload(entry.id)}
+                            />
+                          ) : null}
+                          <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
+                            <Text style={styles.deleteBtn}>✕</Text>
+                          </Pressable>
+                        </View>
+                      ) : isPaused ? (
+                        <View style={styles.rowGap}>
+                          <MattePill
+                            label="Resume"
+                            crimson
+                            onPress={() => void resumeCatalogDownload(entry)}
+                          />
+                          <Pressable onPress={() => void cancelCatalogDownload(entry.id)}>
+                            <Text style={styles.deleteBtn}>✕</Text>
+                          </Pressable>
+                        </View>
+                      ) : (
+                        <MattePill
+                          label="Download"
+                          crimson={fitsSafeBudget}
+                          onPress={() => void confirmAndStartDownload(entry)}
+                        />
+                      )}
+                    </View>
+
+                    {isDownloading || isVerifying || isPaused ? (
+                      <View style={styles.dlProgressWrap}>
+                        <Text style={[styles.subMono, RavenMonoStyle]}>
+                          {isVerifying
+                            ? 'Verifying SHA-256 & installing...'
+                            : isPaused
+                              ? `Paused at ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(dlTotal)}`
+                              : `${Math.round((dl?.progress ?? 0) * 100)}% • ${formatBytes(dl?.bytesDownloaded ?? 0)} / ${formatBytes(dlTotal)}${
+                                  dl?.speedBytesPerSec
+                                    ? ` • ${(dl.speedBytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
+                                    : ''
+                                }`}
+                        </Text>
+                        <AnimatedProgressBar progress={dl?.progress ?? 0} />
+                      </View>
+                    ) : null}
+
+                    {dl?.status === 'failed' && dl.errorMessage ? (
+                      <Text style={styles.errorText}>{dl.errorMessage}</Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        <Text style={styles.watermark}>Raven Beta • Made by Pranay</Text>
       </ScrollView>
 
       {/* Model License Acceptance Modal */}
@@ -597,6 +706,48 @@ const styles = StyleSheet.create({
   },
   dlProgressWrap: {
     gap: 6,
+  },
+  segmentWrap: {
+    flexDirection: 'row',
+    backgroundColor: RavenColors.bgCard,
+    borderWidth: 1,
+    borderColor: RavenColors.borderHairline,
+    borderRadius: 999,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 999,
+    alignItems: 'center',
+  },
+  segmentBtnActive: {
+    backgroundColor: RavenColors.crimsonTint,
+    borderWidth: 1,
+    borderColor: RavenColors.crimsonBorder,
+  },
+  segmentText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: RavenColors.textSecondary,
+  },
+  segmentTextActive: {
+    color: RavenColors.crimsonPillText,
+  },
+  tabSection: {
+    gap: 14,
+  },
+  emptyInstalled: {
+    padding: 16,
+    gap: 12,
+  },
+  watermark: {
+    fontSize: 11,
+    color: RavenColors.textMuted,
+    textAlign: 'center',
+    opacity: 0.75,
+    marginTop: 6,
   },
   modalBackdrop: {
     flex: 1,
