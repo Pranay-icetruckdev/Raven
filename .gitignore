@@ -30,6 +30,7 @@ coverage/
 *.gguf
 *.gguf.part
 *.bin
+*.apk
 models/
 
 # OS & editor
