@@ -32,6 +32,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Expo prebuild (Android)
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+
       - name: Unit tests
         run: pnpm test
 
